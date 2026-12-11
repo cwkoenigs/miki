@@ -6,7 +6,7 @@
     miki sync MAIN            copy each project's committed docs/ into raw/. No agent
     miki check MAIN           compare the wiki with its sources, and print what does not match. No agent
     miki ingest MAIN          sync, one agent call if anything changed, check, one more call to
-                              repair what the check found, then commit
+                              repair what the check found, log each finding, then commit
 
 A project gets one block in its AGENTS.md and nothing else. Every command can be run again:
 when nothing changed, it changes nothing and starts no agent.
@@ -25,11 +25,13 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
 START, END = "<!-- miki:start -->", "<!-- miki:end -->"
 PROSE = (".md", ".rst", ".txt")  # where a project writes down what it knows, in docs/ or not
+LOG = "findings.jsonl"  # every finding the check made, and what the repair did about it
 CITED = re.compile(r"raw/[^\s()\[\]`'\",;<>]+")  # a source, as a wiki page names it
 
 
@@ -98,6 +100,12 @@ def digest(main: Path) -> dict[str, str]:
     """Every file in raw/, by its path from the wiki repo, with a hash of its content."""
     return {path.relative_to(main).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted((main / "raw").rglob("*")) if path.is_file() and path.name != ".keep"}  # fmt: skip
+
+
+def pages(main: Path) -> dict[str, str]:
+    """Every wiki page, with a hash of its content."""
+    return {p.relative_to(main).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted((main / "wiki").rglob("*.md"))}  # fmt: skip
 
 
 @functools.cache
@@ -240,7 +248,9 @@ def ingest(main: Path) -> int:
         if not agent(main, "Ingest. Follow AGENTS.md. Changed since the last ingest: " + ", ".join(waiting)):
             return 1
         found, copy = check(main, data)
-    repair = bool(set(found) - set(settled))
+    new = [f for f in found if f not in settled]
+    repair = bool(new)
+    before = pages(main)
     if repair:
         for f, body in copy.items():
             (main / f).parent.mkdir(parents=True, exist_ok=True)
@@ -248,13 +258,21 @@ def ingest(main: Path) -> int:
         print(f"The check found {len(found)} thing(s) to repair.")
         if not agent(main, "Repair. Follow AGENTS.md. The check found: " + "; ".join(f"{i}) {f}" for i, f in enumerate(found, 1))):
             return 1
+    if repair:  # one line per new finding: did the repair change the wiki, and does the check still find it
+        changed = pages(main) != before
+        about = lambda f: f.split(" which ")[0] if " cites " in f else " ".join(f.split()[:2])  # the file, and what kind
+        still = {about(f) for f in check(main, data)[0]}  # the sources read now still count as unread here
+        with (main / LOG).open("a", encoding="utf-8") as log:
+            for f in new:
+                log.write(json.dumps({"date": time.strftime("%Y-%m-%d %H:%M"), "finding": f,
+                                      "wiki_changed": changed, "fixed": about(f) not in still}) + "\n")  # fmt: skip
     data["ingested"] = digest(main)
     data["open"] = check(main, data)[0]
     print(f"{len(data['open'])} finding(s) left open" + (": " + "; ".join(data["open"]) if data["open"] else "."))
     put(main / "miki.json", json.dumps(data, indent=2) + "\n")
     names = sorted({f.split("/")[1] for f in [*waiting, *(copy if repair else [])]})
     commit(main, "Ingest " + ", ".join(names) if names else "Repair the wiki" if repair else "Check the wiki",
-           "miki.json", "raw", "wiki")  # fmt: skip
+           "miki.json", "raw", "wiki", *([LOG] if (main / LOG).is_file() else []))  # fmt: skip
     return 0
 
 
