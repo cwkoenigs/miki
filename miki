@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""miki-kit: one wiki curated from the docs/ every project already has.
+
+    miki init MAIN            make the wiki repo
+    miki add MAIN PROJECT     the wiki reads PROJECT's docs/; PROJECT's agent reads the wiki
+    miki sync MAIN            copy each project's committed docs/ into raw/. No agent
+    miki check MAIN           compare the wiki with its sources, and print what does not match. No agent
+    miki ingest MAIN          sync, one agent call if anything changed, check, one more call to
+                              repair what the check found, then commit
+
+A project gets one block in its AGENTS.md and nothing else. Every command can be run again:
+when nothing changed, it changes nothing and starts no agent.
+"""
+
+from __future__ import annotations
+
+import functools
+import hashlib
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent
+START, END = "<!-- miki:start -->", "<!-- miki:end -->"
+PROSE = (".md", ".rst", ".txt")  # where a project writes down what it knows, in docs/ or not
+CITED = re.compile(r"raw/[^\s()\[\]`'\",;<>]+")  # a source, as a wiki page names it
+
+
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+
+
+def commit(repo: Path, message: str, *paths: str) -> None:
+    git(repo, "add", "--", *paths)
+    if git(repo, "diff", "--cached", "--quiet").returncode:
+        who = [] if git(repo, "config", "user.email").stdout.strip() else [
+            "-c", "user.name=miki", "-c", "user.email=miki@example.invalid"]  # fmt: skip
+        git(repo, *who, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
+        print(f"{repo.name}: committed: {message}")
+
+
+def put(path: Path, text: str) -> bool:
+    """Write a file only when its text differs. Returns whether it changed."""
+    if path.is_file() and path.read_text(encoding="utf-8") == text:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return True
+
+
+def config(main: Path) -> dict:
+    return json.loads((main / "miki.json").read_text(encoding="utf-8"))
+
+
+def init(main: Path) -> None:
+    main.mkdir(parents=True, exist_ok=True)
+    if not (main / ".git").is_dir():
+        git(main, "init", "-q", "-b", "main")
+    put(main / "AGENTS.md", (KIT / "rules.md").read_text(encoding="utf-8"))
+    put(main / "CLAUDE.md", "@AGENTS.md\n")
+    if not (main / "miki.json").is_file():
+        put(main / "miki.json", json.dumps({"projects": {}, "ingested": {}}, indent=2) + "\n")
+    if not (main / "wiki" / "index.md").is_file():
+        put(main / "wiki" / "index.md", "# Wiki\n")
+    put(main / "raw" / "docs" / ".keep", "")
+    commit(main, "Start the wiki", "AGENTS.md", "CLAUDE.md", "miki.json", "wiki", "raw/docs/.keep")
+
+
+def add(main: Path, project: Path) -> None:
+    data = config(main)
+    path = os.path.relpath(project, main)
+    if data["projects"].get(project.name) != path:
+        data["projects"][project.name] = path
+        put(main / "miki.json", json.dumps(data, indent=2) + "\n")
+    commit(main, f"Read {project.name}", "miki.json")
+    back = os.path.relpath(main / "wiki" / "index.md", project)
+    block = (f"{START}\n## Shared knowledge\n\nBefore you rely on shared data or terms, read the wiki at "
+             f"`{back}` and the pages it links to.\nRecord what this project learns in `docs/notes/`, "
+             f"and its decisions in `docs/adr/`. The wiki reads `docs/` from here.\n{END}\n")  # fmt: skip
+    agents = project / "AGENTS.md"
+    text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
+    if START in text:
+        text = text[: text.index(START)] + block + text[text.index(END) + len(END) + 1 :]
+    else:
+        text = text + ("\n" if text else "") + block
+    put(agents, text)
+    commit(project, "Read the shared wiki", "AGENTS.md")
+
+
+def digest(main: Path) -> dict[str, str]:
+    """Every file in raw/, by its path from the wiki repo, with a hash of its content."""
+    return {path.relative_to(main).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted((main / "raw").rglob("*")) if path.is_file() and path.name != ".keep"}  # fmt: skip
+
+
+@functools.cache
+def committed(repo: Path) -> dict[str, bytes]:
+    """What a project has written down in its last commit: its docs/, and its prose anywhere else."""
+    listed = git(repo, "ls-tree", "-r", "-z", "--name-only", "HEAD").stdout.split("\0")
+    wanted = [f for f in listed if f.startswith("docs/") or f.endswith(PROSE)]
+    found = {}
+    if wanted:
+        archive = subprocess.run(["git", "--literal-pathspecs", "-C", str(repo), "archive", "HEAD", "--", *wanted],
+                                 capture_output=True).stdout  # fmt: skip
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            for member in tar:
+                if member.isfile():
+                    found[member.name] = tar.extractfile(member).read()
+    return found
+
+
+def sync(main: Path) -> list[str]:
+    """Copy each project's committed docs/ into raw/<project>/docs/, and bring up to date the other
+    files the check copied in. Returns the files not yet ingested."""
+    data = config(main)
+    for name, path in data["projects"].items():
+        if git((main / path).resolve(), "rev-parse", "--verify", "--quiet", "HEAD").returncode:
+            continue
+        copy = main / "raw" / name
+        held = {p.relative_to(copy).as_posix(): p.read_bytes() for p in copy.rglob("*") if p.is_file()} if copy.is_dir() else {}
+        fresh = {f: body for f, body in committed((main / path).resolve()).items() if f.startswith("docs/") or f in held}
+        if held != fresh:
+            shutil.rmtree(copy, ignore_errors=True)
+            for relative, body in fresh.items():
+                (copy / relative).parent.mkdir(parents=True, exist_ok=True)
+                (copy / relative).write_bytes(body)
+    now = digest(main)
+    old = data["ingested"]
+    waiting = sorted(f for f in set(now) | set(old) if now.get(f) != old.get(f))
+    print(f"{len(waiting)} file(s) wait for an ingest" + (": " + ", ".join(waiting) if waiting else "."))
+    return waiting
+
+
+def specifics(text: str) -> set[str]:
+    """What has to be exact: every name in code font, and every word with a digit in it, such as
+    an id, a number or a date."""
+    text = re.sub(r"<[^>]*>", " ", text)
+    found = {span.strip() for span in re.findall(r"`([^`\n]+)`", text)}
+    for word in re.split(r"[\s|,;/()\[\]{}<>\"'`\u2013\u2014]+", text):
+        word = word.strip(".:!?*_#~=+-")
+        if any(letter.isdigit() for letter in word):
+            found.add(word)
+    return found - {""}
+
+
+def blocks(page: str) -> list[str]:
+    """A wiki page as its paragraphs, list items, headings and table rows."""
+    found = [""]
+    for line in page.splitlines():
+        if not line.strip() or re.match(r"\s*([-*+] |\d+[.)] |#|\|)", line):
+            found.append("")
+        found[-1] += " " + re.sub(r"^\s*([-*+]|\d+[.)]) ", "", line)
+    return [block for block in found if block.strip()]
+
+
+def check(main: Path, data: dict) -> tuple[list[str], dict[str, bytes]]:
+    """Compare the wiki with its sources, both ways. Returns what does not match, and the project
+    files to copy into raw/ because they state what the wiki does not. Changes nothing."""
+    def text(body: bytes) -> str:
+        try:
+            return body.decode("utf-8")
+        except UnicodeDecodeError:
+            return ""
+
+    def show(words: set[str]) -> str:
+        some = sorted(words)
+        return ", ".join(f"`{word}`" for word in some[:8]) + (f" and {len(some) - 8} more" if len(some) > 8 else "")
+
+    now = digest(main)
+    raw = {f: text((main / f).read_bytes()) for f in now}
+    wiki = {p.relative_to(main).as_posix(): p.read_text(encoding="utf-8") for p in sorted((main / "wiki").rglob("*.md"))}
+    known = "\n".join([*wiki.values(), *data["projects"]])
+    names = " ".join([*data["projects"], *raw, *wiki])
+    every = "\n".join(raw.values())
+    found, copy = [], {}
+
+    # The wiki states it, and the source it names does not. Or the source is gone.
+    for page, body in wiki.items():
+        wrong: dict[str, set[str]] = {}
+        for block in blocks(body):
+            cited = [c.rstrip(".:") for c in CITED.findall(block)]
+            found += [f"{page} cites {c}, which is gone" for c in cited if c not in raw]
+            there = sorted({c for c in cited if c in raw})
+            if cited and not there:
+                continue
+            source = "\n".join(raw[c] for c in there) if there else every
+            said = specifics(CITED.sub(" ", re.sub(r"\]\([^)]*\)", "] ", block)))
+            off = {word for word in said if word not in source and word not in names}
+            if off:
+                wrong.setdefault(", ".join(there), set()).update(off)
+        found += [f"{page} states {show(off)}, which {'its source ' + source + ' does not' if source else 'no source does'}"
+                  for source, off in wrong.items()]  # fmt: skip
+
+    # A source states it, and the wiki does not: in a file this ingest read, or in a project file
+    # outside docs/ that no ingest has read.
+    unread = {f: body for f, body in raw.items() if now[f] != data["ingested"].get(f)}
+    for name, path in data["projects"].items():
+        for f, body in committed((main / path).resolve()).items():
+            if f.endswith(PROSE) and f"raw/{name}/{f}" not in raw:
+                unread[f"raw/{name}/{f}"] = text(body)
+                copy[f"raw/{name}/{f}"] = body
+    for f, body in unread.items():
+        if START in body and END in body:
+            body = body[: body.index(START)] + body[body.index(END) + len(END) :]
+        missing = {word for word in specifics(body) if word not in known}
+        if missing:
+            found.append(f"{f} states {show(missing)}, which the wiki does not")
+        else:
+            copy.pop(f, None)
+    return list(dict.fromkeys(found)), copy
+
+
+def agent(main: Path, sentence: str) -> bool:
+    custom = os.environ.get("MIKI_AGENT")
+    command = [*shlex.split(custom), sentence] if custom else [
+        "claude", "-p", sentence, "--permission-mode", "acceptEdits", "--allowedTools", "Read,Glob,Grep,Edit,Write"]  # fmt: skip
+    done = subprocess.run(command, cwd=main)
+    if done.returncode or not (main / "wiki" / "index.md").is_file():
+        print("The agent did not finish. Nothing was committed.")
+        return False
+    return True
+
+
+def ingest(main: Path) -> int:
+    waiting = sync(main)
+    data = config(main)
+    settled = data.get("open", [])  # what the last repair left as it was: not asked again
+    found, copy = check(main, data)
+    if not waiting and found == settled:
+        print("Nothing to ingest, so no agent was started.")
+        return 0
+    if waiting:
+        if not agent(main, "Ingest. Follow AGENTS.md. Changed since the last ingest: " + ", ".join(waiting)):
+            return 1
+        found, copy = check(main, data)
+    repair = bool(set(found) - set(settled))
+    if repair:
+        for f, body in copy.items():
+            (main / f).parent.mkdir(parents=True, exist_ok=True)
+            (main / f).write_bytes(body)
+        print(f"The check found {len(found)} thing(s) to repair.")
+        if not agent(main, "Repair. Follow AGENTS.md. The check found: " + "; ".join(f"{i}) {f}" for i, f in enumerate(found, 1))):
+            return 1
+    data["ingested"] = digest(main)
+    data["open"] = check(main, data)[0]
+    print(f"{len(data['open'])} finding(s) left open" + (": " + "; ".join(data["open"]) if data["open"] else "."))
+    put(main / "miki.json", json.dumps(data, indent=2) + "\n")
+    names = sorted({f.split("/")[1] for f in [*waiting, *(copy if repair else [])]})
+    commit(main, "Ingest " + ", ".join(names) if names else "Repair the wiki" if repair else "Check the wiki",
+           "miki.json", "raw", "wiki")  # fmt: skip
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2 or argv[0] not in ("init", "add", "sync", "check", "ingest"):
+        print(__doc__)
+        return 2
+    where = Path(argv[1]).resolve()
+    if argv[0] == "init":
+        init(where)
+    elif argv[0] == "add":
+        add(where, Path(argv[2]).resolve())
+    elif argv[0] == "sync":
+        sync(where)
+    elif argv[0] == "check":
+        found = check(where, config(where))[0]
+        print("\n".join(found) if found else "The wiki and its sources agree.")
+    else:
+        return ingest(where)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
