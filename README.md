@@ -4,9 +4,17 @@ One wiki for all your projects, curated from the `docs/` folder each project alr
 
 ```text
 miki-kit/
-├── miki          the command: init, add, sync, check, ingest
-├── rules.md      the ingest rules, copied into the wiki as its AGENTS.md
-└── known-misses.md   mistakes the challenge caught, and the rule that fixed each
+├── miki              the command: init, add, sync, check, ingest
+├── rules.md          the ingest rules, copied into the wiki as its AGENTS.md
+├── known-misses.md   mistakes the challenge caught, and the rule that fixed each
+├── Makefile          make test, make e2e
+└── tests/
+    ├── test_miki.py      fast tests with a stand-in agent
+    ├── test_e2e.py       one end-to-end run with Haiku, only on request
+    ├── fake_agent.py     the stand-in agent
+    ├── haiku_agent.sh    Claude Code on Haiku, for the end-to-end run
+    ├── area.py           copies the fixtures into a temporary folder as git repos
+    └── fixtures/         two tiny projects, alpha and beta
 ```
 
 ## How it works
@@ -31,3 +39,14 @@ my-project/docs/   →   wiki/raw/my-project/   →   wiki/wiki/   →   every p
 ```
 
 Every command can be run again. When nothing changed, it changes nothing and starts no agent.
+
+## How to test
+
+```bash
+make test   # about 10 seconds, no model called
+make e2e    # about a minute, a few calls to Haiku
+```
+
+- **`make test`** runs miki on the two projects in `tests/fixtures/`, copied into a temporary folder, with a stand-in agent set through `MIKI_AGENT`. It checks that sync copies only committed docs and prose, that one ingest makes one call, that running again changes nothing and starts no agent, that a wrong page is repaired and logged, and that what the agent left out is logged without a call.
+- **`make e2e`** runs the same projects with Claude Code on Haiku: ingest, run again, change a fact. It needs `claude` signed in, and runs only when asked.
+- **Comparing miki-kit with other wiki kits** is the job of `../wiki-challenge`, a neutral test that runs every kit on the same sample projects.
