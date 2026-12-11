@@ -2,7 +2,7 @@
 
 This repo is the shared wiki. `wiki/` is written by an agent and read by people and by every project.
 
-- `raw/<project>/` is a read-only copy of what that project has written down: its `docs/`, and any other file in which the check found something the wiki did not have. `miki` writes it.
+- `raw/<project>/` is a read-only copy of what that project has written down: its `docs/`, and every other `.md`, `.rst` and `.txt` file it has committed, except `AGENTS.md` and `CLAUDE.md`. `miki` writes it.
 - `raw/docs/` holds documents that belong to no project. People drop them in.
 - Never edit anything in `raw/`.
 
@@ -21,8 +21,7 @@ When told to ingest, read only the files listed as changed. Then:
 
 ## Repair
 
-After an ingest, `miki` checks what has to be exact: every name in code font, and every word with a digit in it, such as an id, a number or a date. The wiki and its sources must agree on them. When told to repair, settle each finding and change nothing else:
+After an ingest, `miki` checks what has to be exact: every name in code font, and every word with a digit in it, such as an id, a number or a date. A page must agree with the source it names. When told to repair, settle each finding and change nothing else:
 
 - **A page states something its source does not.** Open the source and write the fact as the source has it, copied exactly. If another source has it, name that source too. If no source has it, take it out.
 - **A page cites a file that is gone.** Take the fact out, unless another source still states it.
-- **A source states something the wiki does not.** Read the source and follow the Ingest rules. Add what they put in the wiki, with its source. Leave out what they leave out: the check cannot tell which is which, so much of what it lists here stays out.

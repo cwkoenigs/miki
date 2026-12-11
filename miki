@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""miki-kit: one wiki curated from the docs/ every project already has.
+"""miki-kit: one wiki curated from what every project already writes down.
 
     miki init MAIN            make the wiki repo
     miki add MAIN PROJECT     the wiki reads PROJECT's docs/; PROJECT's agent reads the wiki
-    miki sync MAIN            copy each project's committed docs/ into raw/. No agent
+    miki sync MAIN            copy each project's committed docs/ and prose into raw/. No agent
     miki check MAIN           compare the wiki with its sources, and print what does not match. No agent
     miki ingest MAIN          sync, one agent call if anything changed, check, one more call to
-                              repair what the check found, log each finding, then commit
+                              repair any page that is wrong, log each finding, then commit
 
 A project gets one block in its AGENTS.md and nothing else. Every command can be run again:
 when nothing changed, it changes nothing and starts no agent.
@@ -31,6 +31,7 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parent
 START, END = "<!-- miki:start -->", "<!-- miki:end -->"
 PROSE = (".md", ".rst", ".txt")  # where a project writes down what it knows, in docs/ or not
+AGENT_FILES = ("AGENTS.md", "CLAUDE.md")  # instructions for a project's agent, not knowledge
 LOG = "findings.jsonl"  # every finding the check made, and what the repair did about it
 CITED = re.compile(r"raw/[^\s()\[\]`'\",;<>]+")  # a source, as a wiki page names it
 
@@ -102,17 +103,12 @@ def digest(main: Path) -> dict[str, str]:
             for path in sorted((main / "raw").rglob("*")) if path.is_file() and path.name != ".keep"}  # fmt: skip
 
 
-def pages(main: Path) -> dict[str, str]:
-    """Every wiki page, with a hash of its content."""
-    return {p.relative_to(main).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted((main / "wiki").rglob("*.md"))}  # fmt: skip
-
-
 @functools.cache
 def committed(repo: Path) -> dict[str, bytes]:
-    """What a project has written down in its last commit: its docs/, and its prose anywhere else."""
+    """What a project has written down in its last commit: its docs/, and its prose anywhere else,
+    except the instructions for its agent."""
     listed = git(repo, "ls-tree", "-r", "-z", "--name-only", "HEAD").stdout.split("\0")
-    wanted = [f for f in listed if f.startswith("docs/") or f.endswith(PROSE)]
+    wanted = [f for f in listed if (f.startswith("docs/") or f.endswith(PROSE)) and f.rsplit("/", 1)[-1] not in AGENT_FILES]
     found = {}
     if wanted:
         archive = subprocess.run(["git", "--literal-pathspecs", "-C", str(repo), "archive", "HEAD", "--", *wanted],
@@ -125,15 +121,15 @@ def committed(repo: Path) -> dict[str, bytes]:
 
 
 def sync(main: Path) -> list[str]:
-    """Copy each project's committed docs/ into raw/<project>/docs/, and bring up to date the other
-    files the check copied in. Returns the files not yet ingested."""
+    """Copy each project's committed docs/ and prose files into raw/<project>/, laid out as in the
+    project. Returns the files not yet ingested."""
     data = config(main)
     for name, path in data["projects"].items():
         if git((main / path).resolve(), "rev-parse", "--verify", "--quiet", "HEAD").returncode:
             continue
         copy = main / "raw" / name
         held = {p.relative_to(copy).as_posix(): p.read_bytes() for p in copy.rglob("*") if p.is_file()} if copy.is_dir() else {}
-        fresh = {f: body for f, body in committed((main / path).resolve()).items() if f.startswith("docs/") or f in held}
+        fresh = committed((main / path).resolve())
         if held != fresh:
             shutil.rmtree(copy, ignore_errors=True)
             for relative, body in fresh.items():
@@ -168,9 +164,8 @@ def blocks(page: str) -> list[str]:
     return [block for block in found if block.strip()]
 
 
-def check(main: Path, data: dict) -> tuple[list[str], dict[str, bytes]]:
-    """Compare the wiki with its sources, both ways. Returns what does not match, and the project
-    files to copy into raw/ because they state what the wiki does not. Changes nothing."""
+def check(main: Path, data: dict) -> list[str]:
+    """Compare the wiki with its sources, both ways. Returns what does not match. Changes nothing."""
     def text(body: bytes) -> str:
         try:
             return body.decode("utf-8")
@@ -187,7 +182,7 @@ def check(main: Path, data: dict) -> tuple[list[str], dict[str, bytes]]:
     known = "\n".join([*wiki.values(), *data["projects"]])
     names = " ".join([*data["projects"], *raw, *wiki])
     every = "\n".join(raw.values())
-    found, copy = [], {}
+    found = []
 
     # The wiki states it, and the source it names does not. Or the source is gone.
     for page, body in wiki.items():
@@ -206,23 +201,15 @@ def check(main: Path, data: dict) -> tuple[list[str], dict[str, bytes]]:
         found += [f"{page} states {show(off)}, which {'its source ' + source + ' does not' if source else 'no source does'}"
                   for source, off in wrong.items()]  # fmt: skip
 
-    # A source states it, and the wiki does not: in a file this ingest read, or in a project file
-    # outside docs/ that no ingest has read.
+    # A source this ingest read states it, and the wiki does not: the agent left it out.
     unread = {f: body for f, body in raw.items() if now[f] != data["ingested"].get(f)}
-    for name, path in data["projects"].items():
-        for f, body in committed((main / path).resolve()).items():
-            if f.endswith(PROSE) and f"raw/{name}/{f}" not in raw:
-                unread[f"raw/{name}/{f}"] = text(body)
-                copy[f"raw/{name}/{f}"] = body
     for f, body in unread.items():
         if START in body and END in body:
             body = body[: body.index(START)] + body[body.index(END) + len(END) :]
         missing = {word for word in specifics(body) if word not in known}
         if missing:
             found.append(f"{f} states {show(missing)}, which the wiki does not")
-        else:
-            copy.pop(f, None)
-    return list(dict.fromkeys(found)), copy
+    return list(dict.fromkeys(found))
 
 
 def agent(main: Path, sentence: str) -> bool:
@@ -236,42 +223,44 @@ def agent(main: Path, sentence: str) -> bool:
     return True
 
 
+def left_out(finding: str) -> bool:
+    """A source the agent read states what the wiki does not: the agent chose to leave it out."""
+    return finding.endswith("which the wiki does not")
+
+
+def about(finding: str) -> str:
+    """The file a finding is about, and what kind it is, so the same one can be found again."""
+    return finding.split(" which ")[0] if " cites " in finding else " ".join(finding.split()[:2])
+
+
 def ingest(main: Path) -> int:
     waiting = sync(main)
     data = config(main)
     settled = data.get("open", [])  # what the last repair left as it was: not asked again
-    found, copy = check(main, data)
+    found = check(main, data)
     if not waiting and found == settled:
         print("Nothing to ingest, so no agent was started.")
         return 0
-    if waiting:
-        if not agent(main, "Ingest. Follow AGENTS.md. Changed since the last ingest: " + ", ".join(waiting)):
+    if waiting and not agent(main, "Ingest. Follow AGENTS.md. Changed since the last ingest: " + ", ".join(waiting)):
+        return 1
+    new = [f for f in check(main, data) if f not in settled]
+    wrong = [f for f in new if not left_out(f)]
+    if wrong:
+        print(f"The check found {len(wrong)} page(s) to repair.")
+        if not agent(main, "Repair. Follow AGENTS.md. The check found: " + "; ".join(f"{i}) {f}" for i, f in enumerate(wrong, 1))):
             return 1
-        found, copy = check(main, data)
-    new = [f for f in found if f not in settled]
-    repair = bool(new)
-    before = pages(main)
-    if repair:
-        for f, body in copy.items():
-            (main / f).parent.mkdir(parents=True, exist_ok=True)
-            (main / f).write_bytes(body)
-        print(f"The check found {len(found)} thing(s) to repair.")
-        if not agent(main, "Repair. Follow AGENTS.md. The check found: " + "; ".join(f"{i}) {f}" for i, f in enumerate(found, 1))):
-            return 1
-    if repair:  # one line per new finding: did the repair change the wiki, and does the check still find it
-        changed = pages(main) != before
-        about = lambda f: f.split(" which ")[0] if " cites " in f else " ".join(f.split()[:2])  # the file, and what kind
-        still = {about(f) for f in check(main, data)[0]}  # the sources read now still count as unread here
+    still = {about(f) for f in check(main, data)}  # before the sources count as read
+    for f in new:  # one line per new finding
+        line = {"date": time.strftime("%Y-%m-%d %H:%M"), "finding": f, "kind": "left out" if left_out(f) else "wrong",
+                "fixed": None if left_out(f) else about(f) not in still}  # fmt: skip
         with (main / LOG).open("a", encoding="utf-8") as log:
-            for f in new:
-                log.write(json.dumps({"date": time.strftime("%Y-%m-%d %H:%M"), "finding": f,
-                                      "wiki_changed": changed, "fixed": about(f) not in still}) + "\n")  # fmt: skip
+            log.write(json.dumps(line) + "\n")
     data["ingested"] = digest(main)
-    data["open"] = check(main, data)[0]
+    data["open"] = check(main, data)
     print(f"{len(data['open'])} finding(s) left open" + (": " + "; ".join(data["open"]) if data["open"] else "."))
     put(main / "miki.json", json.dumps(data, indent=2) + "\n")
-    names = sorted({f.split("/")[1] for f in [*waiting, *(copy if repair else [])]})
-    commit(main, "Ingest " + ", ".join(names) if names else "Repair the wiki" if repair else "Check the wiki",
+    names = sorted({f.split("/")[1] for f in waiting})
+    commit(main, "Ingest " + ", ".join(names) if names else "Repair the wiki",
            "miki.json", "raw", "wiki", *([LOG] if (main / LOG).is_file() else []))  # fmt: skip
     return 0
 
@@ -288,7 +277,7 @@ def main(argv: list[str]) -> int:
     elif argv[0] == "sync":
         sync(where)
     elif argv[0] == "check":
-        found = check(where, config(where))[0]
+        found = check(where, config(where))
         print("\n".join(found) if found else "The wiki and its sources agree.")
     else:
         return ingest(where)
