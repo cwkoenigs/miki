@@ -120,6 +120,21 @@ class CheckAndLog(MikiTest):
         self.assertIn("cites raw/alpha/docs/notes/gone.md, which is gone", found)
         self.assertEqual(len(self.area.calls()), 1)
 
+    def test_placeholders_line_breaks_and_spaces_in_names_are_read_as_written(self):
+        self.area.start()
+        notes = self.alpha / "docs" / "notes"
+        (notes / "deploy.md").write_text("Scaffold `src/<pkg>/session.py`, then\nrun `ds deploy\n  all`.\n", encoding="utf-8")
+        (notes / "old screens.md").write_text("S-1 is the screen set.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Add deploy notes")
+        self.area.miki("sync", str(self.main))
+        (self.main / "wiki" / "deploy.md").write_text(
+            "- `src/<pkg>/session.py` is scaffolded, and `ds deploy all` ships. (raw/alpha/docs/notes/deploy.md)\n"
+            "- S-1 is the screen set. (raw/alpha/docs/notes/old screens.md)\n"
+            "- The notes are in a folder. (raw/alpha/docs/notes/)\n"
+            "- `src/<pkg>/other.py` is new. (raw/alpha/docs/notes/deploy.md)\n", encoding="utf-8")  # fmt: skip
+        found = [f for f in self.area.miki("check", str(self.main)).stdout.splitlines() if f.startswith("wiki/deploy.md")]
+        self.assertEqual(found, ["wiki/deploy.md states `src/<…>/other.py`, which its source raw/alpha/docs/notes/deploy.md does not"])
+
     def test_a_used_thing_with_no_page_is_found_and_repaired(self):
         self.area.start()
         for project, extra in ((self.alpha, "- Mailer, for receipts (only alpha uses it)\n"), (self.area.root / "beta", "")):

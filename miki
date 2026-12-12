@@ -34,6 +34,7 @@ PROSE = (".md", ".rst")  # where a project writes down what it knows, in docs/ o
 AGENT_FILES = ("AGENTS.md", "CLAUDE.md")  # instructions for a project's agent, not knowledge
 LOG = "findings.jsonl"  # every finding the check made, and what the repair did about it
 POINTER = "docs/wiki.md"  # what a project says it is and uses, kept by its own agent
+GAP = "\x00"  # where a <placeholder> or a tag was
 CITED = re.compile(r"raw/[^\s()\[\]`'\",;<>]+")  # a source, as a wiki page names it
 
 
@@ -150,7 +151,7 @@ def sync(main: Path) -> list[str]:
 def specifics(text: str) -> set[str]:
     """What has to be exact: every name in code font, and every word with a digit in it, such as
     an id, a number or a date."""
-    text = re.sub(r"<[^>]*>", " ", text)
+    text = re.sub(r"<[^<>\n]*>", GAP, text)
     found = {span.strip() for span in re.findall(r"`([^`\n]+)`", text)}
     for word in re.split(r"[\s|,;/()\[\]{}<>\"'`\u2013\u2014]+", text):
         word = word.strip(".:!?*_#~=+-")
@@ -179,12 +180,24 @@ def check(main: Path, data: dict) -> list[str]:
 
     def show(words: set[str]) -> str:
         some = sorted(words)
-        return ", ".join(f"`{word}`" for word in some[:8]) + (f" and {len(some) - 8} more" if len(some) > 8 else "")
+        return ", ".join(f"`{word.replace(GAP, '<…>')}`" for word in some[:8]) + (f" and {len(some) - 8} more" if len(some) > 8 else "")
+
+    def plain(text: str) -> str:
+        return " ".join(text.split())  # a line break in a source is a space
+
+    def stated(word: str, source: str) -> bool:
+        """Whether a source states a word, with any <placeholder> in the word matched by one there."""
+        parts = " ".join(word.split()).split(GAP)
+        return parts[0] in source if len(parts) == 1 else bool(re.search(r"<[^<>]*>".join(map(re.escape, parts)), source))
+
+    def sources(cited: str) -> list[str]:
+        """The files a citation names: the file, the files in a folder, or a name cut at a space."""
+        return [f for f in raw if f == cited or f.startswith(cited.rstrip("/") + "/") or f.startswith(cited + " ")]
 
     now = digest(main)
     raw = {f: text((main / f).read_bytes()) for f in now}
     wiki = {p.relative_to(main).as_posix(): p.read_text(encoding="utf-8") for p in sorted((main / "wiki").rglob("*.md"))}
-    known = "\n".join([*wiki.values(), *data["projects"]])
+    known = " ".join("\n".join([*wiki.values(), *data["projects"]]).split())
     names = " ".join([*data["projects"], *raw, *wiki])
     every = "\n".join(raw.values())
     found = []
@@ -194,13 +207,13 @@ def check(main: Path, data: dict) -> list[str]:
         wrong: dict[str, set[str]] = {}
         for block in blocks(body):
             cited = [c.rstrip(".:") for c in CITED.findall(block)]
-            found += [f"{page} cites {c}, which is gone" for c in cited if c not in raw]
-            there = sorted({c for c in cited if c in raw})
+            found += [f"{page} cites {c}, which is gone" for c in cited if not sources(c)]
+            there = sorted({c for c in cited if sources(c)})
             if cited and not there:
                 continue
-            source = "\n".join(raw[c] for c in there) if there else every
+            source = plain("\n".join(raw[f] for c in there for f in sources(c)) if there else every)
             said = specifics(CITED.sub(" ", re.sub(r"\]\([^)]*\)", "] ", block)))
-            off = {word for word in said if word not in source and word not in names}
+            off = {word for word in said if not stated(word, source) and word not in names}
             if off:
                 wrong.setdefault(", ".join(there), set()).update(off)
         found += [f"{page} states {show(off)}, which {'its source ' + source + ' does not' if source else 'no source does'}"
@@ -211,7 +224,7 @@ def check(main: Path, data: dict) -> list[str]:
     for f, body in unread.items():
         if START in body and END in body:
             body = body[: body.index(START)] + body[body.index(END) + len(END) :]
-        missing = {word for word in specifics(body) if word not in known}
+        missing = {word for word in specifics(body) if not stated(word, known)}
         if missing:
             found.append(f"{f} states {show(missing)}, which the wiki does not")
 
