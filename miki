@@ -246,8 +246,8 @@ def check(main: Path, data: dict) -> list[str]:
     used = {name: uses(raw.get(f"raw/{name}/{POINTER}", "")) for name in data["projects"]}
     for name, things in used.items():
         for thing in things:
-            shared = sum(thing.lower() in {t.lower() for t in others} for others in used.values()) > 1
-            if shared and not any(thing.lower() in body and f"raw/{name}/" in body for body in topics.values()):
+            shared = sum(same(thing) in {same(t) for t in others} for others in used.values()) > 1
+            if shared and not any(same(thing) in body and f"raw/{name}/" in body for body in topics.values()):
                 found.append(f"raw/{name}/{POINTER} uses {thing}, which no topic page citing raw/{name}/ covers")
 
     # Decisions, as each ADR declares them: its status, and what it supersedes or rules out.
@@ -268,7 +268,7 @@ def check(main: Path, data: dict) -> list[str]:
             found.append(f"{d['file']} is replaced by {own[0]}, but its status is {d['status']}")
         if i.split("/")[0] == TEAM and d["status"] == "accepted" and not d["replaced_by"]:
             found += [f"raw/{name}/{POINTER} uses {thing}, which {i} rules out"
-                      for thing in d["rules_out"] for name, things in used.items() if thing.lower() in {t.lower() for t in things}]  # fmt: skip
+                      for thing in d["rules_out"] for name, things in used.items() if same(thing) in {same(t) for t in things}]  # fmt: skip
     for page, body in wiki.items():  # a replaced decision is cited only beside what replaced it
         for block in blocks(body):
             for cited in dict.fromkeys(c.rstrip(".:") for c in CITED.findall(block)):
@@ -276,6 +276,14 @@ def check(main: Path, data: dict) -> list[str]:
                 if newer and not any(adrs[n]["file"] in block for n in newer):
                     found.append(f"{page} cites {cited}, which {', '.join(newer)} replaced, without citing {adrs[newer[0]]['file']}")
     return list(dict.fromkeys(found))
+
+
+def same(name: str) -> str:
+    """A used thing's name as it is compared: lower case, without a leading "the" or a trailing "API",
+    so "the OpenAI API" in a pointer matches a page titled "OpenAI API"."""
+    name = name.lower().strip()
+    name = name[4:] if name.startswith("the ") else name
+    return name[:-4] if name.endswith(" api") else name
 
 
 def uses(pointer: str) -> list[str]:

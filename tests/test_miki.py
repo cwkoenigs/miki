@@ -153,6 +153,18 @@ class CheckAndLog(MikiTest):
         self.assertTrue([line for line in self.area.log() if " uses " in line.get("finding", "")][0]["fixed"])
 
 
+    def test_a_used_name_matches_without_the_or_api(self):
+        self.area.start()
+        for project in (self.alpha, self.area.root / "beta"):
+            (project / "docs" / "wiki.md").write_text("# p\n\nAn app.\n\n## Uses\n\n- the OpenAI API — summaries\n", encoding="utf-8")
+            self.area.commit(project, "Add the pointer")
+        self.area.miki("sync", str(self.main))
+        (self.main / "wiki" / "openai-api.md").write_text(
+            "# OpenAI API\n\n- alpha summarises with it (raw/alpha/docs/wiki.md)\n- beta too (raw/beta/docs/wiki.md)\n", encoding="utf-8")
+        found = self.area.miki("check", str(self.main)).stdout
+        self.assertNotIn("uses the OpenAI API", found)
+
+
 class Decisions(MikiTest):
     OLD = "raw/alpha/docs/adr/0001-read-orders-through-a-view.md"
 
