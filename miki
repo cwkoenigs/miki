@@ -30,9 +30,10 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
 START, END = "<!-- miki:start -->", "<!-- miki:end -->"
-PROSE = (".md", ".rst", ".txt")  # where a project writes down what it knows, in docs/ or not
+PROSE = (".md", ".rst")  # where a project writes down what it knows, in docs/ or not
 AGENT_FILES = ("AGENTS.md", "CLAUDE.md")  # instructions for a project's agent, not knowledge
 LOG = "findings.jsonl"  # every finding the check made, and what the repair did about it
+POINTER = "docs/wiki.md"  # what a project says it is and uses, kept by its own agent
 CITED = re.compile(r"raw/[^\s()\[\]`'\",;<>]+")  # a source, as a wiki page names it
 
 
@@ -86,7 +87,10 @@ def add(main: Path, project: Path) -> None:
     back = os.path.relpath(main / "wiki" / "index.md", project)
     block = (f"{START}\n## Shared knowledge\n\nBefore you rely on shared data or terms, read the wiki at "
              f"`{back}` and the pages it links to.\nRecord what this project learns in `docs/notes/`, "
-             f"and its decisions in `docs/adr/`. The wiki reads `docs/` from here.\n{END}\n")  # fmt: skip
+             f"and its decisions in `docs/adr/`. The wiki reads `docs/` from here.\n"
+             f"Keep `{POINTER}` up to date: two sentences on what this project is, then `## Uses` with one line "
+             f"for each platform, service or repo it depends on, not libraries, one name per line "
+             f"(`- Name — what for`), then `## Key docs` with one line for each doc that matters most.\n{END}\n")  # fmt: skip
     agents = project / "AGENTS.md"
     text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
     if START in text:
@@ -108,7 +112,8 @@ def committed(repo: Path) -> dict[str, bytes]:
     """What a project has written down in its last commit: its docs/, and its prose anywhere else,
     except the instructions for its agent."""
     listed = git(repo, "ls-tree", "-r", "-z", "--name-only", "HEAD").stdout.split("\0")
-    wanted = [f for f in listed if (f.startswith("docs/") or f.endswith(PROSE)) and f.rsplit("/", 1)[-1] not in AGENT_FILES]
+    wanted = [f for f in listed if (f.startswith("docs/") or f.endswith(PROSE)) and f.rsplit("/", 1)[-1] not in AGENT_FILES
+              and not any(part.startswith(".") for part in f.split("/"))]  # .agents/, .github/: tools, not knowledge
     found = {}
     if wanted:
         archive = subprocess.run(["git", "--literal-pathspecs", "-C", str(repo), "archive", "HEAD", "--", *wanted],
@@ -209,7 +214,29 @@ def check(main: Path, data: dict) -> list[str]:
         missing = {word for word in specifics(body) if word not in known}
         if missing:
             found.append(f"{f} states {show(missing)}, which the wiki does not")
+
+    # Two or more pointers say they use the same thing, and no topic page that cites the project covers it.
+    topics = {page: body.lower() for page, body in wiki.items() if not page.startswith("wiki/projects/") and page != "wiki/index.md"}
+    used = {name: uses(raw.get(f"raw/{name}/{POINTER}", "")) for name in data["projects"]}
+    for name, things in used.items():
+        for thing in things:
+            shared = sum(thing.lower() in {t.lower() for t in others} for others in used.values()) > 1
+            if shared and not any(thing.lower() in body and f"raw/{name}/" in body for body in topics.values()):
+                found.append(f"raw/{name}/{POINTER} uses {thing}, which no topic page citing raw/{name}/ covers")
     return list(dict.fromkeys(found))
+
+
+def uses(pointer: str) -> list[str]:
+    """The names under a pointer's `## Uses`: each line's text before its dash, colon, comma or bracket."""
+    found, inside = [], False
+    for line in pointer.splitlines():
+        if line.startswith("#"):
+            inside = line.strip("# ").lower() == "uses"
+        elif inside and re.match(r"\s*[-*] ", line):
+            name = re.split(r" [\u2013\u2014-] |[:,(]", re.sub(r"^\s*[-*] ", "", line), maxsplit=1)[0]
+            if name.strip(" *`"):
+                found.append(name.strip(" *`"))
+    return found
 
 
 def agent(main: Path, sentence: str) -> bool:
@@ -230,7 +257,7 @@ def left_out(finding: str) -> bool:
 
 def about(finding: str) -> str:
     """The file a finding is about, and what kind it is, so the same one can be found again."""
-    return finding.split(" which ")[0] if " cites " in finding else " ".join(finding.split()[:2])
+    return finding.split(" which ")[0] if " cites " in finding or " uses " in finding else " ".join(finding.split()[:2])
 
 
 def ingest(main: Path) -> int:

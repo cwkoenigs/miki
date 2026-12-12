@@ -2,22 +2,23 @@
 
 This repo is the shared wiki. `wiki/` is written by an agent and read by people and by every project.
 
-- `raw/<project>/` is a read-only copy of what that project has written down: its `docs/`, and every other `.md`, `.rst` and `.txt` file it has committed, except `AGENTS.md` and `CLAUDE.md`. `miki` writes it.
+- `raw/<project>/` is a read-only copy of what that project has written down: its `docs/`, and every other `.md` and `.rst` file it has committed, except `AGENTS.md`, `CLAUDE.md` and files in hidden folders such as `.agents/`. `miki` writes it.
 - `raw/docs/` holds documents that belong to no project. People drop them in.
 - Never edit anything in `raw/`.
 
 ## Ingest
 
-When told to ingest, read only the files listed as changed. Then:
+When told to ingest, read only the files listed as changed. Read a project's pointer, `raw/<project>/docs/wiki.md`, first: it says what the project is, what it uses and which docs matter most. Then:
 
 1. Put each fact that matters beyond one project on the page of the shared thing it is about, such as `wiki/orders.md`. Make the page if it is missing.
+   A thing that two or more pointers list under `## Uses` gets such a page, which says what each project uses it for and cites each project. A thing only one project uses goes on that project's page, not a page of its own.
 2. Give each project a short page, `wiki/projects/<project>.md`, with its decisions.
-3. Keep every id such as `F-001` next to its fact.
-4. When two sources disagree, write both, each with its id and source. Do not pick one.
+3. When a source gives a fact an id, such as `F-001`, keep it next to the fact. Never make up an id.
+4. When two sources disagree, write both, each with its source. Do not pick one.
 5. When a source changed, replace the old fact. Do not keep its old id.
 6. Leave out release history and anything only one project cares about.
 7. End each fact with its source, such as `(raw/p001/docs/notes/orders-finding.md)`.
-8. Keep `wiki/index.md` to one line per page.
+8. Keep `wiki/index.md` in two sections, `## Projects` first and then `## Topics`, with one line per page: a link and what the page is about.
 
 ## Repair
 
@@ -25,3 +26,4 @@ After an ingest, `miki` checks what has to be exact: every name in code font, an
 
 - **A page states something its source does not.** Open the source and write the fact as the source has it, copied exactly. If another source has it, name that source too. If no source has it, take it out.
 - **A page cites a file that is gone.** Take the fact out, unless another source still states it.
+- **A project uses something another project also uses, and no topic page covers it for that project.** On the page of that thing, add what the project uses it for, citing the project's pointer or the doc that says so. Make the page if it is missing.

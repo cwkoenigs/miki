@@ -120,6 +120,24 @@ class CheckAndLog(MikiTest):
         self.assertIn("cites raw/alpha/docs/notes/gone.md, which is gone", found)
         self.assertEqual(len(self.area.calls()), 1)
 
+    def test_a_used_thing_with_no_page_is_found_and_repaired(self):
+        self.area.start()
+        for project, extra in ((self.alpha, "- Mailer, for receipts (only alpha uses it)\n"), (self.area.root / "beta", "")):
+            (project / "docs" / "wiki.md").write_text(
+                f"# {project.name}\n\nAn orders app.\n\n## Uses\n\n- **Billing** (v2) — reads its invoices\n{extra}", encoding="utf-8")
+            self.area.commit(project, "Add the pointer")
+        self.ingest()
+        self.assertIn("agree", self.area.miki("check", str(self.main)).stdout)
+        page = self.main / "wiki" / "alpha.md"
+        page.write_text(page.read_text(encoding="utf-8").replace("Billing", "It").replace("Mailer", "It"), encoding="utf-8")
+        found = self.area.miki("check", str(self.main)).stdout
+        self.assertIn("raw/alpha/docs/wiki.md uses Billing, which no topic page citing raw/alpha/ covers", found)
+        self.assertNotIn("Mailer", found)  # one project uses it: it needs no page of its own
+        self.ingest()  # nothing changed in alpha, so the only call is the repair
+        self.assertEqual(self.area.calls()[-1].split(".")[0], "Repair")
+        self.assertIn("Billing", self.area.wiki_text())
+        self.assertTrue([line for line in self.area.log() if " uses " in line["finding"]][0]["fixed"])
+
 
 if __name__ == "__main__":
     unittest.main()
