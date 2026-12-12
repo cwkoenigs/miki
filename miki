@@ -94,16 +94,20 @@ def add(main: Path, project: Path) -> None:
         put(main / "miki.json", json.dumps(data, indent=2) + "\n")
     commit(main, f"Read {project.name}", "miki.json")
     back = os.path.relpath(main / "wiki" / "index.md", project)
-    block = (f"{START}\n## Shared knowledge\n\nBefore you rely on shared data or terms, read the wiki at "
-             f"`{back}` and the pages it links to.\nRecord what this project learns in `docs/notes/`, "
-             f"and its decisions in `docs/adr/`. The wiki reads `docs/` from here.\n"
-             f"Keep `{POINTER}` up to date: two sentences on what this project is, then `## Uses` with one line "
-             f"for each platform, service or repo it depends on, not libraries, one name per line "
-             f"(`- Name — what for`), then `## Key docs` with one line for each doc that matters most.\n"
-             f"Write each decision as `docs/adr/NNN-name.md`: a `# ` title, then `## Status` with proposed, accepted, "
-             f"superseded or rejected on the next line. When it replaces a decision, add a line `Supersedes: ADR-NNN`, "
-             f"or `Supersedes: project/ADR-NNN` for another project's, and set this project's replaced decision to "
-             f"superseded.\n{END}\n")  # fmt: skip
+    block = (f"{START}\n## Shared knowledge\n\nThe team wiki is at `{back}`. It collects every project's `docs/`. "
+             f"Before you use a data store, service or repo, look it up in the wiki and follow what other projects "
+             f"learned about it.\n\nIn the same change as the work, keep these up to date:\n\n"
+             f"- `{POINTER}`: two sentences on what this project is; `## Uses`, one line for each platform, service "
+             f"or repo it depends on, not libraries (`- Name — what for`); `## Key docs`, a link to each doc that "
+             f"matters most. When you add, move or delete a doc, fix its link here.\n"
+             f"- `docs/log.md`: one line for each change to what the project uses, runs on or decides, newest last: "
+             f"`- YYYY-MM-DD — what changed, and why`.\n"
+             f"- `docs/notes/`: one short file for each fact you learn that the code does not show: units, codes, "
+             f"quirks of the data, what a teammate told you. Another project will need it.\n"
+             f"- `docs/adr/`: Write each decision as `docs/adr/NNN-name.md`, one decision per file: a `# ` title, "
+             f"then `## Status` with proposed, accepted, superseded or rejected on the next line. When it replaces a "
+             f"decision, add a line `Supersedes: ADR-NNN`, or `Supersedes: project/ADR-NNN` for another project's, "
+             f"and set this project's replaced decision to superseded.\n{END}\n")  # fmt: skip
     agents = project / "AGENTS.md"
     text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
     if START in text:
