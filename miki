@@ -6,7 +6,8 @@
     miki sync MAIN            copy each project's committed docs/ and prose into raw/. No agent
     miki check MAIN           compare the wiki with its sources, and print what does not match. No agent
     miki ingest MAIN          sync, one agent call if anything changed, check, one more call to
-                              repair any page that is wrong, log each finding, then commit
+                              repair any page that is wrong, write the decisions page, log each
+                              finding, then commit
 
 A project gets one block in its AGENTS.md and nothing else. Every command can be run again:
 when nothing changed, it changes nothing and starts no agent.
@@ -36,6 +37,13 @@ LOG = "findings.jsonl"  # each wrong page and whether the repair fixed it, and e
 POINTER = "docs/wiki.md"  # what a project says it is and uses, kept by its own agent
 GAP = "\x00"  # where a <placeholder> or a tag was
 CITED = re.compile(r"raw/[^\s()\[\]`'\",;<>]+")  # a source, as a wiki page names it
+DECISIONS = "wiki/decisions.md"  # every ADR, its status and what replaced it: written by miki, not the agent
+ADR = re.compile(r"raw/([^/]+)/docs/adr/(\d+)[^/]*\.md$")  # a decision: raw/<project>/docs/adr/003-name.md
+ADR_ID = re.compile(r"(?:([\w.-]+)/)?ADR-?(\d+)\b", re.IGNORECASE)  # ADR-003 is the project's own; team/ADR-001 is another's
+STATUSES = ("proposed", "accepted", "superseded", "rejected")
+TEAM = "team"  # the project whose decisions hold for every project
+PROJECT_SIDE = ("has no status miki can read", "all have the number", "which no ADR is", "which leads back to it",
+                ", but its status is", " rules out")  # findings only the project can settle: no wiki repair
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -91,7 +99,11 @@ def add(main: Path, project: Path) -> None:
              f"and its decisions in `docs/adr/`. The wiki reads `docs/` from here.\n"
              f"Keep `{POINTER}` up to date: two sentences on what this project is, then `## Uses` with one line "
              f"for each platform, service or repo it depends on, not libraries, one name per line "
-             f"(`- Name — what for`), then `## Key docs` with one line for each doc that matters most.\n{END}\n")  # fmt: skip
+             f"(`- Name — what for`), then `## Key docs` with one line for each doc that matters most.\n"
+             f"Write each decision as `docs/adr/NNN-name.md`: a `# ` title, then `## Status` with proposed, accepted, "
+             f"superseded or rejected on the next line. When it replaces a decision, add a line `Supersedes: ADR-NNN`, "
+             f"or `Supersedes: project/ADR-NNN` for another project's, and set this project's replaced decision to "
+             f"superseded.\n{END}\n")  # fmt: skip
     agents = project / "AGENTS.md"
     text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
     if START in text:
@@ -196,7 +208,8 @@ def check(main: Path, data: dict) -> list[str]:
 
     now = digest(main)
     raw = {f: text((main / f).read_bytes()) for f in now}
-    wiki = {p.relative_to(main).as_posix(): p.read_text(encoding="utf-8") for p in sorted((main / "wiki").rglob("*.md"))}
+    wiki = {page: p.read_text(encoding="utf-8") for p in sorted((main / "wiki").rglob("*.md"))
+            if (page := p.relative_to(main).as_posix()) != DECISIONS}  # fmt: skip
     known = " ".join("\n".join([*wiki.values(), *data["projects"]]).split())
     names = " ".join([*data["projects"], *raw, *wiki])
     every = "\n".join(raw.values())
@@ -236,6 +249,32 @@ def check(main: Path, data: dict) -> list[str]:
             shared = sum(thing.lower() in {t.lower() for t in others} for others in used.values()) > 1
             if shared and not any(thing.lower() in body and f"raw/{name}/" in body for body in topics.values()):
                 found.append(f"raw/{name}/{POINTER} uses {thing}, which no topic page citing raw/{name}/ covers")
+
+    # Decisions, as each ADR declares them: its status, and what it supersedes or rules out.
+    adrs = decisions(raw)
+    by_file = {d["file"]: i for i, d in adrs.items()}
+    for i, d in adrs.items():
+        if not d["status"]:
+            found.append(f"{d['file']} has no status miki can read: `## Status`, then proposed, accepted, superseded or rejected")
+        if d["twins"]:
+            found.append(f"{' and '.join([d['file'], *d['twins']])} all have the number {i}")
+        for old in d["supersedes"]:
+            if old not in adrs:
+                found.append(f"{d['file']} supersedes {old}, which no ADR is")
+            elif leads_to(adrs, old, i):
+                found.append(f"{d['file']} supersedes {old}, which leads back to it")
+        own = [new for new in d["replaced_by"] if new.split("/")[0] == i.split("/")[0]]
+        if own and d["status"] not in ("superseded", ""):
+            found.append(f"{d['file']} is replaced by {own[0]}, but its status is {d['status']}")
+        if i.split("/")[0] == TEAM and d["status"] == "accepted" and not d["replaced_by"]:
+            found += [f"raw/{name}/{POINTER} uses {thing}, which {i} rules out"
+                      for thing in d["rules_out"] for name, things in used.items() if thing.lower() in {t.lower() for t in things}]  # fmt: skip
+    for page, body in wiki.items():  # a replaced decision is cited only beside what replaced it
+        for block in blocks(body):
+            for cited in dict.fromkeys(c.rstrip(".:") for c in CITED.findall(block)):
+                newer = adrs[by_file[cited]]["replaced_by"] if cited in by_file else []
+                if newer and not any(adrs[n]["file"] in block for n in newer):
+                    found.append(f"{page} cites {cited}, which {', '.join(newer)} replaced, without citing {adrs[newer[0]]['file']}")
     return list(dict.fromkeys(found))
 
 
@@ -250,6 +289,68 @@ def uses(pointer: str) -> list[str]:
             if name.strip(" *`"):
                 found.append(name.strip(" *`"))
     return found
+
+
+def decisions(raw: dict[str, str]) -> dict[str, dict]:
+    """Every ADR in raw/<project>/docs/adr/, by its id such as `alpha/ADR-001`, as the file declares it:
+    the first word under `## Status`, the ids on a `Supersedes:` line, and the names on a `Not:` line.
+    What replaced each one is worked out from the others. A second file with the same number is a twin."""
+    found: dict[str, dict] = {}
+    for path in sorted(raw):
+        match = ADR.match(path)
+        if not match:
+            continue
+        project, lines = match.group(1), raw[path].splitlines()
+        heading = next((n for n, line in enumerate(lines) if re.fullmatch(r"#+\s*status\s*", line.strip(), re.IGNORECASE)), None)
+        said = next((line.split()[0] for line in lines[heading + 1:] if line.strip()), "") if heading is not None else ""
+        status = said.strip("*_.:,").lower()
+        declared = {key: [line.split(":", 1)[1] for line in lines if re.match(rf"\s*{key}:", line, re.IGNORECASE)]
+                    for key in ("supersedes", "not")}  # fmt: skip
+        number = f"{project}/ADR-{int(match.group(2)):03d}"
+        if number in found:
+            found[number]["twins"].append(path)
+            continue
+        found[number] = {
+            "file": path,
+            "title": next((line.lstrip("# ").strip() for line in lines if line.startswith("# ")), ""),
+            "status": status if status in STATUSES else "",
+            "supersedes": [f"{other or project}/ADR-{int(n):03d}" for text in declared["supersedes"] for other, n in ADR_ID.findall(text)],
+            "rules_out": [name.strip(" *`") for text in declared["not"] for name in text.split(",") if name.strip(" *`")],
+            "twins": [],
+        }
+    for number, d in found.items():
+        d["replaced_by"] = sorted(n for n, other in found.items()
+                                  if number in other["supersedes"] and other["status"] in ("accepted", "superseded"))  # fmt: skip
+    return found
+
+
+def leads_to(adrs: dict[str, dict], start: str, target: str) -> bool:
+    """Whether following `Supersedes:` from one decision comes back to another."""
+    seen, todo = set(), [start]
+    while todo:
+        number = todo.pop()
+        if number == target:
+            return True
+        if number not in seen and number in adrs:
+            seen.add(number)
+            todo += adrs[number]["supersedes"]
+    return False
+
+
+def write_decisions(main: Path) -> None:
+    """wiki/decisions.md, from the ADRs in raw/ alone: what each decides, its status, and what replaced it."""
+    adrs = decisions({f: (main / f).read_text(encoding="utf-8", errors="replace") for f in digest(main) if ADR.match(f)})
+    order = sorted(adrs, key=lambda n: (n.split("/")[0], int(n.rsplit("-", 1)[1])))
+    rows = "".join(f"| {n} | {adrs[n]['title'].replace('|', '/')} | {adrs[n]['status'] or 'unreadable'} | "
+                   f"{', '.join(adrs[n]['replaced_by'])} | {adrs[n]['file']} |\n" for n in order)  # fmt: skip
+    table = ("| Decision | Title | Status | Replaced by | Source |\n|---|---|---|---|---|\n" + rows) if rows else "No project has recorded a decision yet.\n"
+    put(main / DECISIONS, "# Decisions\n\nEvery decision a project has recorded in `docs/adr/`, written by miki from `raw/`. "
+                          "Do not edit this page: change the decision in its project.\n\n" + table)
+
+
+def for_project(finding: str) -> bool:
+    """A finding about what a project declares: only the project can settle it, so no wiki repair is asked."""
+    return any(part in finding for part in PROJECT_SIDE)
 
 
 def agent(main: Path, sentence: str) -> bool:
@@ -284,14 +385,16 @@ def ingest(main: Path) -> int:
     if waiting and not agent(main, "Ingest. Follow AGENTS.md. Changed since the last ingest: " + ", ".join(waiting)):
         return 1
     new = [f for f in check(main, data) if f not in settled]
-    wrong = [f for f in new if not left_out(f)]
+    wrong = [f for f in new if not left_out(f) and not for_project(f)]
     if wrong:
         print(f"The check found {len(wrong)} page(s) to repair.")
         if not agent(main, "Repair. Follow AGENTS.md. The check found: " + "; ".join(f"{i}) {f}" for i, f in enumerate(wrong, 1))):
             return 1
+    write_decisions(main)
     still = {about(f) for f in check(main, data)}  # before the sources count as read
     date = time.strftime("%Y-%m-%d %H:%M")
-    lines = [{"date": date, "finding": f, "kind": "wrong", "fixed": about(f) not in still} for f in new if not left_out(f)]
+    lines = [{"date": date, "finding": f, "kind": "wrong", "fixed": about(f) not in still} for f in wrong]
+    lines += [{"date": date, "finding": f, "kind": "project"} for f in new if for_project(f)]  # for the project's agent to settle
     skipped = sorted(f.split(" states ")[0] for f in new if left_out(f))
     if skipped:  # left out on purpose, by the rules: one line for the ingest, naming the files
         lines.append({"date": date, "kind": "left out", "files": skipped})

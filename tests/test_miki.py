@@ -153,5 +153,76 @@ class CheckAndLog(MikiTest):
         self.assertTrue([line for line in self.area.log() if " uses " in line.get("finding", "")][0]["fixed"])
 
 
+class Decisions(MikiTest):
+    OLD = "raw/alpha/docs/adr/0001-read-orders-through-a-view.md"
+
+    def adr(self, name: str, text: str, project=None) -> None:
+        folder = (project or self.alpha) / "docs" / "adr"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8")
+
+    def replace_the_first(self, mark_old: bool) -> None:
+        self.adr("0002-read-orders-from-the-table.md", "# 2. Read orders from the table\n\n## Status\n\naccepted\n\n"
+                 "Supersedes: ADR-0001\n\nA-2: read `orders` directly.\n")  # fmt: skip
+        if mark_old:
+            old = self.alpha / "docs" / "adr" / "0001-read-orders-through-a-view.md"
+            old.write_text(old.read_text(encoding="utf-8").replace("accepted", "superseded"), encoding="utf-8")
+        self.area.commit(self.alpha, "Replace a decision")
+
+    def test_the_decisions_page_shows_what_replaced_a_decision(self):
+        self.area.start()
+        self.replace_the_first(mark_old=True)
+        self.ingest()
+        page = (self.main / "wiki" / "decisions.md").read_text(encoding="utf-8")
+        self.assertIn(f"| alpha/ADR-001 | 1. Read orders through a view | superseded | alpha/ADR-002 | {self.OLD} |", page)
+        self.assertIn("| alpha/ADR-002 | 2. Read orders from the table | accepted |  |", page)
+        found = self.area.miki("check", str(self.main)).stdout
+        self.assertIn(f"wiki/alpha.md cites {self.OLD}, which alpha/ADR-002 replaced, without citing "
+                      "raw/alpha/docs/adr/0002-read-orders-from-the-table.md", found)  # fmt: skip
+        self.assertNotIn("but its status is", found)
+
+    def test_a_replaced_decision_still_accepted_is_left_to_its_project(self):
+        self.area.start()
+        self.replace_the_first(mark_old=False)
+        self.ingest()
+        finding = f"{self.OLD} is replaced by alpha/ADR-002, but its status is accepted"
+        self.assertIn(finding, self.area.miki("check", str(self.main)).stdout)
+        self.assertFalse([c for c in self.area.calls() if finding in c])  # the wiki cannot fix a project's file
+        self.assertIn({"date": self.area.log()[-1]["date"], "finding": finding, "kind": "project"}, self.area.log())
+        calls = len(self.area.calls())
+        self.ingest()  # settled: not asked again
+        self.assertEqual(len(self.area.calls()), calls)
+
+    def test_each_broken_declaration_is_one_finding(self):
+        self.area.start()
+        self.adr("0001-again.md", "# Again\n\n## Status\n\naccepted\n")
+        self.adr("0002-no-status.md", "# No status\n\nStatus: decided\n")
+        self.adr("0003-replaces-nothing.md", "# Replaces nothing\n\n## Status\n\naccepted\n\nSupersedes: ADR-9\n")
+        self.adr("0004-a.md", "# A\n\n## Status\n\nsuperseded\n\nSupersedes: ADR-5\n")
+        self.adr("0005-b.md", "# B\n\n## Status\n\nsuperseded\n\nSupersedes: ADR-4\n")
+        self.area.commit(self.alpha, "Break some decisions")
+        self.area.miki("sync", str(self.main))
+        found = self.area.miki("check", str(self.main)).stdout.splitlines()
+        adr = "raw/alpha/docs/adr/"
+        for line, times in ((f"{adr}0001-again.md and {self.OLD} all have the number alpha/ADR-001", 1),
+                            (f"{adr}0002-no-status.md has no status miki can read", 1),
+                            (f"{adr}0003-replaces-nothing.md supersedes alpha/ADR-009, which no ADR is", 1),
+                            ("which leads back to it", 2)):  # fmt: skip
+            self.assertEqual(sum(line in f for f in found), times, (line, found))
+
+    def test_a_team_decision_rules_out_what_a_project_uses(self):
+        team = self.area.root / "team"
+        self.adr("001-use-uv.md", "# 1. Use uv\n\n## Status\n\naccepted\n\nNot: pixi, conda\n", project=team)
+        self.area.git(team, "init", "-q", "-b", "main")
+        self.area.commit(team, "Start")
+        (self.alpha / "docs" / "wiki.md").write_text("# alpha\n\nAn orders app.\n\n## Uses\n\n- pixi — environments\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Add the pointer")
+        self.area.start()
+        self.area.miki("sync", str(self.main))
+        found = self.area.miki("check", str(self.main)).stdout
+        self.assertIn("raw/alpha/docs/wiki.md uses pixi, which team/ADR-001 rules out", found)
+        self.assertNotIn("conda, which", found)  # alpha does not use it
+
+
 if __name__ == "__main__":
     unittest.main()
