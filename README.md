@@ -28,7 +28,7 @@ my-project/docs/   →   wiki/raw/my-project/   →   wiki/wiki/   →   every p
 - `miki ingest` copies each project's committed `docs/`, and its other `.md` and `.rst` files such as the README (not those in hidden folders such as `.agents/`), into the wiki's `raw/`. Then it makes one agent call to curate what changed into `wiki/`.
 - A document that belongs to no project, such as a news article, goes into `raw/docs/`, and the same ingest reads it.
 - After the agent call, `miki ingest` checks its own work with no agent: every name in code font and every word with a digit in it, such as an id or a date, that a page states has to be in the source the page names. It also checks that a thing two or more pointers list under `## Uses` has a topic page that cites each of those projects. When a page is wrong, cites a file that is gone, or a used thing has no page, one more agent call repairs it. `miki check` prints the findings.
-- Each finding is logged in the wiki's `findings.jsonl`: a wrong page, with whether the repair fixed it, or something a source states that the agent left out of the wiki, which costs no call. The log is the evidence for deciding later whether miki should learn from its fixes.
+- `findings.jsonl` logs one line for each wrong page, with whether the repair fixed it, and one line for each ingest naming the files with something the agent left out, which costs no call. The log is the evidence for deciding later whether miki should learn from its fixes.
 
 ## Use it
 

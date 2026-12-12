@@ -91,10 +91,9 @@ class CheckAndLog(MikiTest):
         self.area.start()
         self.ingest()
         self.assertEqual(len(self.area.calls()), 1)
-        log = self.area.log()
-        self.assertEqual({line["kind"] for line in log}, {"left out"})
-        self.assertEqual(sorted(line["finding"].split()[0] for line in log),
-                         ["raw/alpha/CHANGELOG.md", "raw/alpha/README.md"])  # fmt: skip
+        log = self.area.log()  # one line for the ingest, naming the files
+        self.assertEqual(log, [{"date": log[0]["date"], "kind": "left out",
+                                "files": ["raw/alpha/CHANGELOG.md", "raw/alpha/README.md"]}])  # fmt: skip
 
     def test_a_wrong_page_is_repaired_and_logged(self):
         self.area.start()
@@ -151,7 +150,7 @@ class CheckAndLog(MikiTest):
         self.ingest()  # nothing changed in alpha, so the only call is the repair
         self.assertEqual(self.area.calls()[-1].split(".")[0], "Repair")
         self.assertIn("Billing", self.area.wiki_text())
-        self.assertTrue([line for line in self.area.log() if " uses " in line["finding"]][0]["fixed"])
+        self.assertTrue([line for line in self.area.log() if " uses " in line.get("finding", "")][0]["fixed"])
 
 
 if __name__ == "__main__":
