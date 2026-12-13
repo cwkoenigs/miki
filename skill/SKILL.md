@@ -1,0 +1,111 @@
+---
+name: miki
+description: "Create, connect, reorganize and keep up a project with miki, the one tool for a repo's docs and the team wiki. Use when the user wants to start a new repo or project, set a project up, connect a repo to the wiki, clean up or reorganize a repo's docs, asks what is next, where things were left off or what is open, wants a handoff, or wants the wiki updated. Triggers: miki, new repo, new project, start a project, set up this repo, connect to the wiki, reorganize the docs, tidy this repo, clean up the docs, what's next, where did we leave off, what is open, anything left, hand this off, update the wiki, ingest."
+user-invocable: true
+---
+
+# miki
+
+miki makes a repo, keeps its `docs/` as a wiki of its own, and builds one team wiki from every
+project. This skill says which miki command to run for what the user asked. It does not repeat the
+rules for a project's docs: those are in the project's `AGENTS.md`, in the block between
+`<!-- miki:start -->` and `<!-- miki:end -->`, which miki writes. That block is the only copy.
+Follow it.
+
+## Before anything
+
+- `miki` is a command on the PATH. If it is not found, stop and tell the user to run
+  `./miki install <the wiki repo>` from the miki-kit folder.
+- The team wiki's folder is the one line in `~/.miki`. Below it is written `WIKI`. Read the file;
+  do not guess the folder.
+- Say how long a step takes before you start it, when this skill gives a time.
+
+## What the user asked, and what to run
+
+| The user wants | Go to |
+|---|---|
+| A new repo or project | New |
+| An existing repo set up or connected to the wiki | Connect |
+| A repo's docs cleaned up, reorganized, or brought into the layout | Reorganize |
+| What is next, where things were left off, what is open, a handoff | Status |
+| The wiki brought up to date | Update the wiki |
+
+## New
+
+1. Ask for what you do not have: the folder for the new repo, its type, and one line on what it
+   does and for whom. To see the types, run `miki new WIKI <folder>` with no type: it prints them.
+   `plain` is docs only.
+2. Run `miki new WIKI <folder> <type> "<the one line>"`. It takes about a second and starts no
+   agent. It makes the repo from the wiki's `templates/<type>/`, starts git, writes the README,
+   the home page, the log and the status page, and connects the repo to the wiki.
+3. Tell the user the folder and what is in it. Do not add files the template did not make.
+
+A new type of project is a new folder in `WIKI/templates/`. Make one only when the user asks.
+
+## Connect
+
+For a repo that exists. First find out how it takes changes: `git status -sb` and
+`git log --oneline -5`. Merge commits from pull requests mean it takes changes by pull request.
+
+- It takes pushes to its main branch: run `miki add WIKI .` About 90 seconds, one agent call that
+  writes what the project is and uses on its home page.
+- It takes changes by pull request: make a new branch first, run
+  `miki add WIKI . --by-pull-request`, push the branch and open a pull request. Do not merge it
+  unless the user says so. On a branch its remote already has, miki writes nothing there.
+
+Then read what the agent wrote at the top of `docs/wiki.md` and tell the user anything in it that
+needs their check. Go on to Reorganize if `miki index .` prints anything.
+
+## Reorganize
+
+Brings a repo that grew by itself into the layout the block describes. Work on a new branch when
+the repo takes changes by pull request.
+
+1. Run `miki index .` It prints each thing that is out of place and each link that leads nowhere.
+   That list is the work. When it prints neither, the repo is in the layout: say so and stop.
+2. **A decision outside `docs/adr/`.** Move it with `git mv` to `docs/adr/<NNN>-<slug>.md`, where
+   `NNN` is the next number after the highest there. Keep the numbers the repo already has. Take
+   the files in the order of their dates. Under the title add `## Status` and, on the next line,
+   one word: `accepted`, `proposed`, `superseded` or `rejected`. Change nothing else in the file.
+3. **A decision with no status miki can read.** Add the same two lines.
+4. **Which word.** Take it from the file when the file says. Otherwise settle it from evidence in
+   the repo, not from memory: `accepted` when what it decided shipped (its pull request merged,
+   the code it names is on the main branch, or the changelog cites it), `superseded` when a later
+   decision or a later change replaced it, `proposed` when nothing shipped. Check both halves:
+   that it shipped, and that it is still there. For the second, read the history after the
+   decision's date of the files it names (`git log --since=<date> -- <file>`); code that shipped
+   and was later removed is superseded, not accepted. Keep one line of evidence for each.
+   Then get a second read from a reviewer that has not seen your words: `/so-codex-review` on
+   the branch when it is installed, otherwise a fresh agent. Ask it to give each moved decision
+   a status from the repo alone, and compare. Where you agree, that is the status. Where you
+   differ, or neither can tell, ask the user, once, with all of those in one list and both
+   reads beside each. Put the evidence lines in the pull request or the commit message.
+5. **`docs/log.md` or `docs/status.md` is missing.** Run Connect; miki starts them.
+6. **Every place that names a moved file.** Find them with `git grep` on the old path, in docs,
+   in code comments and in the changelog, and change each to the new path.
+7. **Old handoff notes and plans.** Read them for things that are still open. Show the user that
+   list and, with their yes, put each as a line in `docs/status.md`. Leave the old files where
+   they are: they are history. Write no new handoff note.
+8. Run `miki index .` again. Repeat until it prints nothing out of place and no link that leads
+   nowhere. Then commit, or open the pull request, with one line per kind of move.
+
+Move nothing outside `docs/` unless the user asks: files at the top of a repo may be served or
+read by its code.
+
+## Status
+
+The rules are in the block in `AGENTS.md`. In short: `docs/status.md` is the one place for what
+is open. Read it, check each line against this session and against git (`git log --oneline -20`,
+the open pull requests), take out what has closed, add what was left open and never written
+down, and then answer the user from the file, what waits on them first. For a handoff, do the
+same and write nothing else.
+
+If the repo has no `docs/status.md`, it is not connected: run Connect first.
+
+## Update the wiki
+
+Run `miki ingest WIKI`. A project's first read takes about 3 minutes; when nothing changed it
+takes seconds and starts no agent. A change to a status page alone costs no agent call. Read the
+last lines it prints: findings left open are for a project to settle, and it names the file.
+`WIKI/wiki/index.md` is the way in, and `WIKI/wiki/status.md` shows what is open in every
+project.

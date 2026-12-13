@@ -2,12 +2,19 @@
 """miki-kit: one wiki curated from what every project already writes down.
 
     miki init MAIN            make the wiki repo
+    miki install MAIN         on this machine: put miki on the PATH, give the agents miki's skill, and
+                              note MAIN in ~/.miki as the wiki the skill uses
+    miki new MAIN PROJECT TYPE [PURPOSE]
+                              make PROJECT, a new repo, from the template MAIN/templates/TYPE, or
+                              with only its docs when TYPE is plain, and connect it as miki add
+                              does. No agent
     miki add MAIN PROJECT     the wiki reads PROJECT's docs/; PROJECT's agent reads the wiki, and
                               says once, on the project's home page, what it is and what it uses.
                               With --by-pull-request, for a project that takes changes by pull
                               request: miki commits there only on a branch its remote does not have
     miki index PROJECT        list every file in PROJECT's docs/ on its home page, docs/wiki.md, and
-                              print each link in docs/ that leads nowhere. No agent
+                              print each link in docs/ that leads nowhere and each thing that is
+                              out of place, such as a decision outside docs/adr/. No agent
     miki sync MAIN            bring each project's home page up to date, then copy its committed
                               docs/ and prose into raw/. No agent
     miki check MAIN           compare the wiki with its sources, and print what does not match. No agent
@@ -45,6 +52,8 @@ LOG = "findings.jsonl"  # each wrong page and whether the repair fixed it, and e
 POINTER = "docs/wiki.md"  # a project's home page: what it is and uses, kept by its own agent, then every page in docs/
 STATUS = "docs/status.md"  # what is open in a project right now, kept by its own agent and read at the start of each session
 IS_STATUS = re.compile(r"raw/[^/]+/docs/status\.md$", re.IGNORECASE)  # a project's status page, as raw/ holds it
+OLD_HOMES = ("decisions", "decision", "decision-log", "decision-logs", "adrs")  # folders in docs/ that hold decisions outside docs/adr/
+PLAIN = "plain"  # the type of new project that needs no template
 BY_PR = "by_pull_request"  # in miki.json: the projects that take changes by pull request, where miki commits only on a new branch
 OPEN = "wiki/status.md"  # what is open in every project: written by miki, not the agent
 BLANK = ("# Status\n\nWhat is open right now, one line each. The Shared knowledge section of `AGENTS.md` says how to "
@@ -108,6 +117,85 @@ def init(main: Path) -> None:
         put(main / "wiki" / "index.md", "# Wiki\n")
     put(main / "raw" / "docs" / ".keep", "")
     commit(main, "Start the wiki", "AGENTS.md", "CLAUDE.md", "miki.json", "wiki", "raw/docs/.keep")
+
+
+def install(main: Path) -> None:
+    """Set this machine up: `miki` on the PATH, miki's skill where Claude Code finds skills, and the wiki's
+    folder in ~/.miki, where the skill reads it. Each is a link to this kit, so the kit's changes are live."""
+    home = Path.home()
+    for link, target in ((home / ".local" / "bin" / "miki", KIT / "miki"), (home / ".claude" / "skills" / "miki", KIT / "skill")):
+        if link.exists() and not link.is_symlink():
+            print(f"{link} is there and is not a link, so it was left as it is.")
+            continue
+        if not link.is_symlink() or link.resolve() != target.resolve():
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.unlink(missing_ok=True)
+            link.symlink_to(target)
+            print(f"{link} now leads to {target}")
+    if put(home / ".miki", f"{main}\n"):
+        print(f"{home / '.miki'} names the wiki: {main}")
+
+
+def misplaced(project: Path) -> list[str]:
+    """What in a project is not where the layout has it: a decision outside docs/adr/, a decision whose
+    status miki cannot read, and a log or a status page that is missing."""
+    docs, found = project / "docs", []
+    for path in sorted(docs.rglob("*")):
+        parts = path.relative_to(docs).parts
+        if not path.is_file() or path.suffix not in PROSE or any(part.startswith(".") for part in parts) or len(parts) < 2:
+            continue
+        rel = path.relative_to(project).as_posix()
+        if parts[0].lower() in OLD_HOMES:
+            found.append(f"{rel} is a decision outside docs/adr/")
+        elif parts[0] == "adr" and (number := re.match(r"\d+", path.name)) and int(number.group()) \
+                and not status_of(path.read_text(encoding="utf-8", errors="replace").splitlines()):
+            found.append(f"{rel} has no status miki can read: `## Status`, then proposed, accepted, superseded or rejected")
+    found += [f"{name} holds decisions outside docs/adr/" for name in ("DECISIONS.md", "docs/DECISIONS.md") if (project / name).is_file()]
+    found += [f"{page} is missing: miki add starts it" for page in ("docs/log.md", STATUS) if not (project / page).is_file()]
+    return found
+
+
+def new(main: Path, project: Path, kind: str, purpose: str) -> int:
+    """Make a new repo and connect it. Its files come from MAIN/templates/<kind>/: a folder or file named
+    `dot-x` becomes `.x`, `__package__` becomes the project's name as Python spells it, and in a file's text
+    {{name}}, {{package}}, {{purpose}} and {{purpose_json}} (the purpose in quotes) are filled in. A new type
+    of project is a new folder there. The type `plain` needs no template: a README and the docs."""
+    kinds = sorted(t.name for t in (main / "templates").iterdir() if t.is_dir()) if (main / "templates").is_dir() else []
+    if kind != PLAIN and kind not in kinds:
+        print(f"{main.name}/templates has no {kind or 'type'}. The types are: {', '.join([PLAIN, *kinds])}.")
+        return 2
+    if project.exists() and (not project.is_dir() or any(project.iterdir())):
+        print(f"{project} is there already. miki new makes a new repo; miki add connects one that exists.")
+        return 2
+    name, package = project.name, re.sub(r"\W", "_", project.name).lower()
+    said = {"{{name}}": name, "{{package}}": package, "{{purpose}}": purpose, "{{purpose_json}}": json.dumps(purpose)}
+    template = main / "templates" / kind
+    for source in sorted(template.rglob("*")) if kind != PLAIN else []:
+        if not source.is_file():
+            continue
+        parts = ["." + part[4:] if part.startswith("dot-") else part.replace("__package__", package)
+                 for part in source.relative_to(template).parts]  # fmt: skip
+        target = project.joinpath(*parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            text = source.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            shutil.copyfile(source, target)  # not text: copied as it is
+            continue
+        for mark, value in said.items():
+            text = text.replace(mark, value)
+        target.write_text(text, encoding="utf-8")
+        shutil.copymode(source, target)
+    project.mkdir(parents=True, exist_ok=True)
+    for path, text in (("README.md", f"# {name}\n" + (f"\n{purpose}\n" if purpose else "")),
+                       (POINTER, f"# {name}\n" + (f"\n{purpose}\n" if purpose else "") + "\n## Uses\n"),
+                       ("docs/log.md", "# Log\n")):  # fmt: skip
+        if not (project / path).exists():
+            put(project / path, text)
+    git(project, "init", "-q", "-b", "main")
+    commit(project, f"Start {name}" + (f" from the {kind} template" if kind != PLAIN else ""), ".")
+    add(main, project)
+    return 0
 
 
 def add(main: Path, project: Path, by_pull_request: bool = False) -> None:
@@ -175,6 +263,9 @@ def add(main: Path, project: Path, by_pull_request: bool = False) -> None:
     if not (project / STATUS).is_file():  # also true of a docs/STATUS.md where capitals do not count
         put(project / STATUS, BLANK)
         commit(project, "Start the status page", STATUS)
+    if not (project / "docs" / "log.md").is_file():
+        put(project / "docs" / "log.md", "# Log\n")
+        commit(project, "Start the log", "docs/log.md")
     keep_home(project)
     describe(project)
 
@@ -628,21 +719,29 @@ def ingest(main: Path) -> int:
 
 def main(argv: list[str]) -> int:
     flags, argv = [a for a in argv if a.startswith("--")], [a for a in argv if not a.startswith("--")]
-    if len(argv) < 2 or flags not in ([], ["--by-pull-request"]) or (flags and argv[0] != "add") or argv[0] not in ("init", "add", "index", "sync", "check", "ingest"):
+    if len(argv) < 2 or flags not in ([], ["--by-pull-request"]) or (flags and argv[0] != "add") or argv[0] not in ("init", "install", "new", "add", "index", "sync", "check", "ingest") or (argv[0] in ("new", "add") and len(argv) < 3):
         print(__doc__)
         return 2
     where = Path(argv[1]).resolve()
     if argv[0] == "init":
         init(where)
+    elif argv[0] == "install":
+        if not (where / "miki.json").is_file():
+            print(f"{where} is not a wiki repo: it has no miki.json. miki init makes one.")
+            return 2
+        install(where)
+    elif argv[0] == "new":
+        return new(where, Path(argv[2]).resolve(), argv[3] if len(argv) > 3 else "", " ".join(argv[4:]).strip())
     elif argv[0] == "add":
         add(where, Path(argv[2]).resolve(), bool(flags))
     elif argv[0] == "index":
         if not (where / "docs").is_dir():
             print(f"{where.name} has no docs/ folder.")
             return 2
-        broken = index(where)
-        print("\n".join(broken) if broken else f"{where.name}: every file in docs/ is on {POINTER}, and every link leads somewhere.")
-        return 1 if broken else 0
+        found = [*misplaced(where), *index(where)]
+        print("\n".join(found) if found else f"{where.name}: every file in docs/ is on {POINTER}, every link leads somewhere, "
+                                              f"and nothing is out of place.")
+        return 1 if found else 0
     elif argv[0] == "sync":
         sync(where)
     elif argv[0] == "check":

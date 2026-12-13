@@ -1,5 +1,6 @@
 """Fast tests: miki with a stand-in agent, on two tiny projects. No model is called. Run: make test"""
 
+import subprocess
 import sys
 import unittest
 
@@ -36,6 +37,77 @@ class SetUp(MikiTest):
         text = (self.alpha / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("Run the tests with `make test`.", text)
         self.assertEqual(text.count("<!-- miki:start -->"), 1)
+
+
+class Install(MikiTest):
+    def test_the_command_the_skill_and_the_wiki_are_set_up_once(self):
+        home = self.area.root / "home"
+        (home / ".claude" / "skills").mkdir(parents=True)
+        self.assertEqual(self.area.miki("install", str(self.main), HOME=str(home)).returncode, 2)  # not a wiki yet
+        self.area.start()
+        done = self.area.miki("install", str(self.main), HOME=str(home))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue((home / ".claude" / "skills" / "miki" / "SKILL.md").read_text(encoding="utf-8").startswith("---\nname: miki\n"))
+        self.assertEqual((home / ".miki").read_text(encoding="utf-8"), f"{self.main.resolve()}\n")
+        ran = subprocess.run([str(home / ".local" / "bin" / "miki")], capture_output=True, text=True)
+        self.assertIn("miki new MAIN PROJECT TYPE", ran.stdout)
+        self.assertEqual(self.area.miki("install", str(self.main), HOME=str(home)).stdout, "")  # again: nothing to do
+
+
+class New(MikiTest):
+    """One command makes a repo from a template in the wiki and connects it, with no agent."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.assertEqual(self.area.miki("init", str(self.main)).returncode, 0)
+        for name, text in {
+            "dot-gitignore": ".venv/\n",
+            "pyproject.toml": '[project]\nname = "{{name}}"\ndescription = {{purpose_json}}\n',
+            "src/__package__/__init__.py": '"""{{purpose}}"""\n',
+            "tests/test_it.py": "from {{package}} import __doc__\n",
+        }.items():
+            (self.main / "templates" / "tool" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.main / "templates" / "tool" / name).write_text(text, encoding="utf-8")
+        self.made = self.area.root / "feed-model"
+
+    def test_a_repo_is_made_from_the_template_and_connected(self):
+        described = self.area.root / "described.txt"
+        done = self.area.miki("new", str(self.main), str(self.made), "tool", 'Weekly "feed" use', "per barn", MIKI_TEST_DESCRIBED=str(described))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        files = set(self.area.git(self.made, "ls-files").split())
+        self.assertEqual(files, {".gitignore", "AGENTS.md", "CLAUDE.md", "README.md", "docs/log.md", "docs/status.md", "docs/wiki.md",
+                                 "pyproject.toml", "src/feed_model/__init__.py", "tests/test_it.py"})  # fmt: skip
+        self.assertEqual((self.made / "pyproject.toml").read_text(encoding="utf-8"),
+                         '[project]\nname = "feed-model"\ndescription = "Weekly \\"feed\\" use per barn"\n')  # fmt: skip
+        self.assertEqual((self.made / "tests" / "test_it.py").read_text(encoding="utf-8"), "from feed_model import __doc__\n")
+        home = (self.made / "docs" / "wiki.md").read_text(encoding="utf-8")
+        self.assertTrue(home.startswith('# feed-model\n\nWeekly "feed" use per barn\n\n## Uses\n'))
+        self.assertIn("- [Status](status.md)", home)
+        self.assertIn("<!-- miki:start -->", (self.made / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertEqual((self.made / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n@docs/status.md\n")
+        self.assertEqual(self.area.git(self.made, "status", "--porcelain"), "")
+        self.assertFalse(described.exists())  # a new project says what it is itself: no agent is asked
+        self.assertIn('"feed-model": "../feed-model"', (self.main / "miki.json").read_text(encoding="utf-8"))
+        self.ingest()  # and the wiki reads it like any other project
+        self.assertIn("## feed-model", (self.main / "wiki" / "status.md").read_text(encoding="utf-8"))
+
+    def test_plain_needs_no_template(self):
+        done = self.area.miki("new", str(self.main), str(self.made), "plain", "Notes on feed")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(set(self.area.git(self.made, "ls-files").split()),
+                         {"AGENTS.md", "CLAUDE.md", "README.md", "docs/log.md", "docs/status.md", "docs/wiki.md"})
+        self.assertEqual((self.made / "README.md").read_text(encoding="utf-8"), "# feed-model\n\nNotes on feed\n")
+
+    def test_an_unknown_type_or_a_folder_that_is_there_changes_nothing(self):
+        done = self.area.miki("new", str(self.main), str(self.made), "website")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("The types are: plain, tool.", done.stdout)
+        self.assertFalse(self.made.exists())
+        before = self.area.head(self.alpha)
+        done = self.area.miki("new", str(self.main), str(self.alpha), "tool")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("is there already", done.stdout)
+        self.assertEqual((self.area.head(self.alpha), self.area.git(self.alpha, "status", "--porcelain")), (before, ""))
 
 
 class Add(MikiTest):
@@ -165,7 +237,7 @@ class Sync(MikiTest):
         raw = self.main / "raw" / "alpha"
         copied = sorted(p.relative_to(raw).as_posix() for p in raw.rglob("*") if p.is_file())
         self.assertEqual(copied, ["CHANGELOG.md", "README.md", "docs/adr/0001-read-orders-through-a-view.md",
-                                  "docs/notes/orders.md", "docs/status.md", "docs/wiki.md"])  # fmt: skip
+                                  "docs/log.md", "docs/notes/orders.md", "docs/status.md", "docs/wiki.md"])  # fmt: skip
         home = (raw / "docs" / "wiki.md").read_text(encoding="utf-8")  # the home page miki keeps in the project
         self.assertIn("### notes\n\n- [", home)
         self.assertIn("](notes/orders.md)", home)
@@ -356,6 +428,8 @@ class Index(MikiTest):
             "handoffs/2026-11-15-from-the-old-tool.md": "# Handoff: from the old tool\n",
             "evaluations/run-1/results.csv": "id,passed\n1,yes\n",
             "reference/deploy.sh.ref": "#!/usr/bin/env bash\n",
+            "log.md": "# Log\n",
+            "status.md": "# Status\n",
         }.items():
             (self.fleet / "docs" / name).parent.mkdir(parents=True, exist_ok=True)
             (self.fleet / "docs" / name).write_text(text, encoding="utf-8")
@@ -432,6 +506,26 @@ class Index(MikiTest):
         self.assertIn("(status.md)", (self.main / "wiki" / "index.md").read_text(encoding="utf-8"))
         self.assertTrue((self.main / "raw" / "fleet" / "docs" / "handoffs" / "2026-11-15-from-the-old-tool.md").is_file())
         self.assertNotIn("has no link to", self.area.miki("check", str(self.main)).stdout)
+
+    def test_what_is_out_of_place_is_printed_until_it_is_moved(self):
+        (self.fleet / "docs" / "decisions").mkdir()
+        (self.fleet / "docs" / "decisions" / "2026-10-21-one-queue.md").write_text("# One queue\n", encoding="utf-8")
+        (self.fleet / "docs" / "adr" / "009-no-word.md").write_text("# ADR-009: No word\n", encoding="utf-8")
+        (self.fleet / "docs" / "log.md").unlink()
+        done = self.area.miki("index", str(self.fleet))
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout.splitlines(), [
+            "docs/adr/009-no-word.md has no status miki can read: `## Status`, then proposed, accepted, superseded or rejected",
+            "docs/decisions/2026-10-21-one-queue.md is a decision outside docs/adr/",
+            "docs/log.md is missing: miki add starts it"])  # fmt: skip
+        (self.fleet / "docs" / "decisions" / "2026-10-21-one-queue.md").rename(self.fleet / "docs" / "adr" / "010-one-queue.md")
+        for name in ("009-no-word.md", "010-one-queue.md"):
+            with (self.fleet / "docs" / "adr" / name).open("a", encoding="utf-8") as page:
+                page.write("\n## Status\n\naccepted\n")
+        (self.fleet / "docs" / "log.md").write_text("# Log\n", encoding="utf-8")
+        done = self.area.miki("index", str(self.fleet))
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("nothing is out of place", done.stdout)
 
     def test_a_link_that_leads_nowhere_is_printed(self):
         (self.fleet / "docs" / "runners.md").write_text("# Runners\n\nSee [the plan](plans/gone.md#part-2) and [the site](https://example.com).\n", encoding="utf-8")
