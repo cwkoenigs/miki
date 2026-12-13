@@ -38,6 +38,63 @@ class SetUp(MikiTest):
         self.assertEqual(text.count("<!-- miki:start -->"), 1)
 
 
+class Add(MikiTest):
+    """One command leaves a project fully connected: its agent reads the block, and its home page says
+    what the project is and uses."""
+
+    def add(self, project, **env: str):
+        done = self.area.miki("add", str(self.main), str(project), **env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done
+
+    def test_claude_code_is_led_to_the_block_and_its_own_notes_stay(self):
+        (self.alpha / "CLAUDE.md").write_text("# CLAUDE.md\n\nOwn notes.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Own notes")
+        self.area.start()
+        self.assertEqual((self.alpha / "CLAUDE.md").read_text(encoding="utf-8"), "# CLAUDE.md\n\nOwn notes.\n\n@AGENTS.md\n")
+        self.assertEqual((self.area.root / "beta" / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n")
+        before = self.area.state()
+        self.area.start()
+        self.assertEqual(self.area.state(), before)
+        self.assertEqual(self.area.git(self.alpha, "status", "--porcelain"), "")
+
+    def test_the_projects_agent_says_once_what_it_is_and_uses(self):
+        asked = self.area.root / "described.txt"
+        self.assertEqual(self.area.miki("init", str(self.main)).returncode, 0)
+        self.add(self.alpha, MIKI_TEST_DESCRIBED=str(asked))
+        home = self.area.git(self.alpha, "show", "HEAD:docs/wiki.md")
+        self.assertIn("A stand-in project.\n\n## Uses\n\n<!-- miki:pages:start -->", home)
+        self.assertEqual(self.area.git(self.alpha, "status", "--porcelain"), "")
+        self.add(self.alpha, MIKI_TEST_DESCRIBED=str(asked))  # again: it has `## Uses`, so it is not asked
+        self.assertEqual(asked.read_text(encoding="utf-8"), "alpha\n")
+
+    def test_a_home_page_that_says_what_it_uses_is_not_asked_about(self):
+        asked = self.area.root / "described.txt"
+        (self.alpha / "docs" / "wiki.md").write_text("# alpha\n\nReads orders.\n\n## Uses\n\n- Snowflake \u2014 reads orders\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Say what it uses")
+        self.assertEqual(self.area.miki("init", str(self.main)).returncode, 0)
+        self.add(self.alpha, MIKI_TEST_DESCRIBED=str(asked))
+        self.assertFalse(asked.exists())
+        self.assertIn("- Snowflake \u2014 reads orders\n\n<!-- miki:pages:start -->", (self.alpha / "docs" / "wiki.md").read_text(encoding="utf-8"))
+
+    def test_when_the_kits_rules_change_the_next_ingest_reads_everything_again(self):
+        self.area.start()
+        self.ingest()
+        calls = len(self.area.calls())
+        (self.main / "AGENTS.md").write_text("# Wiki\n\nThe rules as they were.\n", encoding="utf-8")
+        self.area.commit(self.main, "An older kit wrote these rules")
+        self.ingest()
+        new = self.area.calls()[calls:]
+        self.assertEqual(len(new), 1)
+        self.assertIn("Its rules changed, so bring every page in line with them.", new[0])
+        self.assertIn("raw/alpha/docs/notes/orders.md", new[0])
+        self.assertIn("raw/beta/", new[0])
+        self.assertIn("Do not retell the project's docs", (self.main / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain"), "")
+        self.ingest()  # again: nothing changes
+        self.assertEqual(len(self.area.calls()), calls + 1)
+
+
 class Sync(MikiTest):
     def test_copies_committed_docs_and_prose_only(self):
         self.area.start()
@@ -46,7 +103,12 @@ class Sync(MikiTest):
         raw = self.main / "raw" / "alpha"
         copied = sorted(p.relative_to(raw).as_posix() for p in raw.rglob("*") if p.is_file())
         self.assertEqual(copied, ["CHANGELOG.md", "README.md", "docs/adr/0001-read-orders-through-a-view.md",
-                                  "docs/notes/orders.md"])  # fmt: skip
+                                  "docs/notes/orders.md", "docs/wiki.md"])  # fmt: skip
+        home = (raw / "docs" / "wiki.md").read_text(encoding="utf-8")  # the home page miki keeps in the project
+        self.assertIn("### notes\n\n- [", home)
+        self.assertIn("](notes/orders.md)", home)
+        self.assertNotIn("draft.md", home)  # not committed, so not listed
+        self.assertEqual(self.area.git(self.alpha, "status", "--porcelain").strip(), "?? docs/notes/draft.md")
 
     def test_sync_starts_no_agent(self):
         self.area.start()
@@ -224,6 +286,48 @@ class Index(MikiTest):
         self.assertIn("runs every job", home)
         self.assertIn("### journal\n\n- [Day 1](journal/day-1.md)", home)
         self.assertEqual(home.count("<!-- miki:pages:start -->"), 1)
+
+    def test_ingest_keeps_the_home_page_and_commits_it_alone(self):
+        self.area.git(self.fleet, "init", "-q", "-b", "main")
+        self.area.commit(self.fleet, "Start")
+        self.area.start()
+        self.assertIn("- [Runners](runners.md)", self.area.git(self.fleet, "show", "HEAD:docs/wiki.md"))
+        (self.fleet / "docs" / "journal.md").write_text("# Journal\n", encoding="utf-8")
+        (self.fleet / "staged.txt").write_text("someone's work in progress\n", encoding="utf-8")
+        self.area.git(self.fleet, "add", "docs/journal.md", "staged.txt")
+        self.area.git(self.fleet, "commit", "-q", "-m", "Add a journal", "--", "docs/journal.md")
+        self.ingest()
+        self.assertIn("- [Journal](journal.md)", self.area.git(self.fleet, "show", "HEAD:docs/wiki.md"))
+        self.assertEqual(self.area.git(self.fleet, "show", "--name-only", "--format=", "HEAD").strip(), "docs/wiki.md")
+        self.assertEqual(self.area.git(self.fleet, "status", "--porcelain").strip(), "A  staged.txt")  # left as it was
+        before = self.area.state()
+        self.ingest()  # again: nothing changes
+        self.assertEqual(self.area.state(), before)
+
+    def test_a_home_page_with_changes_of_its_own_is_not_committed(self):
+        self.area.git(self.fleet, "init", "-q", "-b", "main")
+        self.area.commit(self.fleet, "Start")
+        self.area.start()
+        head = self.area.head(self.fleet)
+        self.home.write_text(self.home.read_text(encoding="utf-8").replace("runs the jobs", "runs every job"), encoding="utf-8")
+        (self.fleet / "docs" / "journal.md").write_text("# Journal\n", encoding="utf-8")
+        self.area.git(self.fleet, "add", "docs/journal.md")
+        self.area.git(self.fleet, "commit", "-q", "-m", "Add a journal", "--", "docs/journal.md")
+        done = self.area.miki("sync", str(self.main))
+        self.assertIn("has changes of its own", done.stdout)
+        self.assertIn("- [Journal](journal.md)", self.home.read_text(encoding="utf-8"))
+        self.assertEqual(self.area.git(self.fleet, "log", "--format=%s", f"{head}..HEAD").strip(), "Add a journal")
+
+    def test_the_index_leads_into_each_projects_docs_or_it_is_repaired(self):
+        self.area.git(self.fleet, "init", "-q", "-b", "main")
+        self.area.commit(self.fleet, "Start")
+        self.area.start()
+        self.ingest(FAKE_NO_DOCS_LINK="1")
+        finding = "wiki/index.md has no link to raw/fleet/docs/wiki.md, the home page of fleet's docs"
+        self.assertTrue([c for c in self.area.calls() if c.startswith("Repair.") and finding in c])
+        self.assertIn("(../raw/fleet/docs/wiki.md)", (self.main / "wiki" / "index.md").read_text(encoding="utf-8"))
+        self.assertTrue((self.main / "raw" / "fleet" / "docs" / "handoffs" / "2026-11-15-from-the-old-tool.md").is_file())
+        self.assertNotIn("has no link to", self.area.miki("check", str(self.main)).stdout)
 
     def test_a_link_that_leads_nowhere_is_printed(self):
         (self.fleet / "docs" / "runners.md").write_text("# Runners\n\nSee [the plan](plans/gone.md#part-2) and [the site](https://example.com).\n", encoding="utf-8")

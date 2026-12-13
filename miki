@@ -2,16 +2,19 @@
 """miki-kit: one wiki curated from what every project already writes down.
 
     miki init MAIN            make the wiki repo
-    miki add MAIN PROJECT     the wiki reads PROJECT's docs/; PROJECT's agent reads the wiki
+    miki add MAIN PROJECT     the wiki reads PROJECT's docs/; PROJECT's agent reads the wiki, and
+                              says once, on the project's home page, what it is and what it uses
     miki index PROJECT        list every file in PROJECT's docs/ on its home page, docs/wiki.md, and
                               print each link in docs/ that leads nowhere. No agent
-    miki sync MAIN            copy each project's committed docs/ and prose into raw/. No agent
+    miki sync MAIN            bring each project's home page up to date, then copy its committed
+                              docs/ and prose into raw/. No agent
     miki check MAIN           compare the wiki with its sources, and print what does not match. No agent
     miki ingest MAIN          sync, one agent call if anything changed, check, one more call to
                               repair any page that is wrong, write the decisions page, log each
                               finding, then commit
 
-A project gets one block in its AGENTS.md and nothing else. Every command can be run again:
+A project gets one block in its AGENTS.md, a line in its CLAUDE.md that leads to it, and its home
+page, docs/wiki.md. Nothing else. Every command can be run again:
 when nothing changed, it changes nothing and starts no agent.
 """
 
@@ -48,6 +51,10 @@ ADR_ID = re.compile(r"(?:([\w.-]+)/)?ADR-?(\d+)\b", re.IGNORECASE)  # ADR-003 is
 STATUSES = ("proposed", "accepted", "superseded", "rejected")
 ALSO = {"draft": "proposed"}  # other words a status is written with
 TEAM = "team"  # the project whose decisions hold for every project
+DESCRIBE = ("Describe. Write the top of docs/wiki.md, this project's home page, as the Shared knowledge section of "
+            "AGENTS.md says: under the title, two sentences on what this project is, then `## Uses`, with one line "
+            "for each platform, service or repo it depends on. Find them by reading the code and its config, and "
+            "list only what you find. Keep the `## Pages` list below as it is. Change no other file.")
 PROJECT_SIDE = ("has no status miki can read", "all have the number", "which no ADR is", "which leads back to it",
                 ", but its status is", " rules out")  # findings only the project can settle: no wiki repair
 
@@ -57,11 +64,12 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def commit(repo: Path, message: str, *paths: str) -> None:
+    """Commit these paths and nothing else: what a person has staged in the repo stays staged."""
     git(repo, "add", "--", *paths)
-    if git(repo, "diff", "--cached", "--quiet").returncode:
+    if git(repo, "diff", "--cached", "--quiet", "--", *paths).returncode:
         who = [] if git(repo, "config", "user.email").stdout.strip() else [
             "-c", "user.name=miki", "-c", "user.email=miki@example.invalid"]  # fmt: skip
-        git(repo, *who, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
+        git(repo, *who, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message, "--", *paths)
         print(f"{repo.name}: committed: {message}")
 
 
@@ -105,7 +113,8 @@ def add(main: Path, project: Path) -> None:
              f"learned about it.\n\nIn the same change as the work, keep these up to date:\n\n"
              f"- `{POINTER}`: two sentences on what this project is; `## Uses`, one line for each platform, service "
              f"or repo it depends on, not libraries (`- Name — what for`); `## Key docs`, a link to each doc that "
-             f"matters most. When you add, move or delete a doc, fix its link here.\n"
+             f"matters most. This page is the home page of the project's docs: below what you write, miki keeps "
+             f"`## Pages`, a link to every file in `docs/`. Leave that list alone.\n"
              f"- `docs/log.md`: one line for each change to what the project uses, runs on or decides, newest last: "
              f"`- YYYY-MM-DD — what changed, and why`.\n"
              f"- `docs/notes/`: one short file for each fact you learn that the code does not show: units, codes, "
@@ -121,15 +130,25 @@ def add(main: Path, project: Path) -> None:
     else:
         text = text + ("\n" if text else "") + block
     put(agents, text)
-    commit(project, "Read the shared wiki", "AGENTS.md")
+    note = project / "CLAUDE.md"  # what Claude Code reads: it has to lead to the block
+    if not note.is_symlink():
+        said = note.read_text(encoding="utf-8") if note.is_file() else ""
+        if "@AGENTS.md" not in said:
+            put(note, said + ("\n" if said and not said.endswith("\n") else "") + ("\n" if said else "") + "@AGENTS.md\n")
+    commit(project, "Read the shared wiki", "AGENTS.md", *([] if note.is_symlink() else ["CLAUDE.md"]))
+    (project / "docs").mkdir(exist_ok=True)
+    keep_home(project)
+    describe(project)
 
 
-def index(project: Path) -> list[str]:
+def index(project: Path, only: set[str] | None = None) -> list[str]:
     """Make a project's docs/ a wiki: write the list of pages on its home page, docs/wiki.md, with
     every file in docs/ as a link under its folder, and a decision with its status. What the project's
-    agent wrote on the page is kept. Returns each link in docs/ that leads nowhere."""
+    agent wrote on the page is kept. With `only`, list just those files, by their path in the project.
+    Returns each link in docs/ that leads nowhere."""
     docs, home = project / "docs", project / POINTER
     files = sorted(p for p in docs.rglob("*") if p.is_file() and p != home
+                   and (only is None or p.relative_to(project).as_posix() in only)
                    and not any(part.startswith(".") for part in p.relative_to(docs).parts))  # fmt: skip
     texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in files if p.suffix in PROSE}
     groups: dict[str, list[str]] = {}
@@ -158,6 +177,33 @@ def index(project: Path) -> list[str]:
             if there and not re.match(r"[a-z][a-z0-9+.-]*:|/", target, re.IGNORECASE) and not (path.parent / there).exists():
                 broken.append(f"{path.relative_to(project).as_posix()} links to {target}, which is not there")
     return broken
+
+
+def keep_home(project: Path) -> None:
+    """Bring a project's home page up to date and commit it there, alone. It lists the files the
+    project has committed, so the page never links a file that only one machine has. When the page
+    has changes of its own waiting, the list is written and the commit is left to the project."""
+    if not (project / "docs").is_dir() or git(project, "rev-parse", "--verify", "--quiet", "HEAD").returncode:
+        return
+    waiting = git(project, "status", "--porcelain", "--", POINTER).stdout.strip()
+    index(project, set(git(project, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", "docs").stdout.split("\0")))
+    if waiting:
+        print(f"{project.name}: {POINTER} has changes of its own, so its list of pages is written and not committed.")
+    else:
+        commit(project, "List the pages in docs/", POINTER)
+
+
+def describe(project: Path) -> None:
+    """Have the project's own agent say what the project is and what it uses, at the top of its home
+    page. Asked once: a home page that has `## Uses`, or changes of its own waiting, is the project's."""
+    home = project / POINTER
+    if (not home.is_file() or re.search(r"(?m)^## Uses\s*$", home.read_text(encoding="utf-8"))
+            or git(project, "status", "--porcelain", "--", POINTER).stdout.strip()):  # fmt: skip
+        return
+    if agent(project, DESCRIBE, POINTER):
+        commit(project, "Say what the project is and uses", POINTER)
+    if not re.search(r"(?m)^## Uses\s*$", home.read_text(encoding="utf-8")):
+        print(f"{project.name}: {POINTER} does not say what the project uses yet. Run miki add again to ask its agent.")
 
 
 def digest(main: Path) -> dict[str, str]:
@@ -191,6 +237,7 @@ def sync(main: Path) -> list[str]:
     for name, path in data["projects"].items():
         if git((main / path).resolve(), "rev-parse", "--verify", "--quiet", "HEAD").returncode:
             continue
+        keep_home((main / path).resolve())
         copy = main / "raw" / name
         held = {p.relative_to(copy).as_posix(): p.read_bytes() for p in copy.rglob("*") if p.is_file()} if copy.is_dir() else {}
         fresh = committed((main / path).resolve())
@@ -290,6 +337,11 @@ def check(main: Path, data: dict) -> list[str]:
     # A project's note that no page cites. A note is never left out: another project will need it.
     covered = {f for body in wiki.values() for c in CITED.findall(body) for f in sources(c.rstrip(".:"))}
     found += [f"{f} is a note, which no wiki page cites" for f in sorted(raw) if NOTE.match(f) and raw[f].strip() and f not in covered]
+
+    # A project's docs are a wiki of their own. The index has to lead into each one.
+    linked = {os.path.normpath(os.path.join("wiki", target.split("#")[0])) for target in LINK.findall(wiki.get("wiki/index.md", ""))}
+    found += [f"wiki/index.md has no link to {home}, the home page of {name}'s docs" for name in sorted(data["projects"])
+              if (home := f"raw/{name}/{POINTER}") in raw and home not in linked]  # fmt: skip
 
     # Two or more pointers say they use the same thing, and no topic page that cites the project covers it.
     topics = {page: body.lower() for page, body in wiki.items() if not page.startswith("wiki/projects/") and page != "wiki/index.md"}
@@ -421,12 +473,13 @@ def for_project(finding: str) -> bool:
     return any(part in finding for part in PROJECT_SIDE)
 
 
-def agent(main: Path, sentence: str) -> bool:
+def agent(main: Path, sentence: str, must: str = "wiki/index.md") -> bool:
+    """Start the agent in a repo with one request. It finished if it exits clean and `must` is there."""
     custom = os.environ.get("MIKI_AGENT")
     command = [*shlex.split(custom), sentence] if custom else [
         "claude", "-p", sentence, "--permission-mode", "acceptEdits", "--allowedTools", "Read,Glob,Grep,Edit,Write"]  # fmt: skip
     done = subprocess.run(command, cwd=main)
-    if done.returncode or not (main / "wiki" / "index.md").is_file():
+    if done.returncode or not (main / must).is_file():
         print("The agent did not finish. Nothing was committed.")
         return False
     return True
@@ -439,18 +492,23 @@ def left_out(finding: str) -> bool:
 
 def about(finding: str) -> str:
     """The file a finding is about, and what kind it is, so the same one can be found again."""
-    return finding.split(" which ")[0] if " cites " in finding or " uses " in finding or " is a note, " in finding else " ".join(finding.split()[:2])
+    return finding.split(" which ")[0] if " cites " in finding or " uses " in finding or " is a note, " in finding or " has no link to " in finding else " ".join(finding.split()[:2])
 
 
 def ingest(main: Path) -> int:
+    rules = put(main / "AGENTS.md", (KIT / "rules.md").read_text(encoding="utf-8"))
     waiting = sync(main)
+    if rules:  # the kit's rules changed since this wiki was written: every source is read again
+        commit(main, "Follow the kit's rules as they are now", "AGENTS.md")
+        waiting = sorted(digest(main))
     data = config(main)
     settled = data.get("open", [])  # what the last repair left as it was: not asked again
     found = check(main, data)
     if not waiting and found == settled:
         print("Nothing to ingest, so no agent was started.")
         return 0
-    if waiting and not agent(main, "Ingest. Follow AGENTS.md. Changed since the last ingest: " + ", ".join(waiting)):
+    said = "Its rules changed, so bring every page in line with them. Read again: " if rules else "Changed since the last ingest: "
+    if waiting and not agent(main, "Ingest. Follow AGENTS.md. " + said + ", ".join(waiting)):
         return 1
     new = [f for f in check(main, data) if f not in settled]
     wrong = [f for f in new if not left_out(f) and not for_project(f)]
