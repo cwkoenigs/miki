@@ -172,6 +172,20 @@ class Sync(MikiTest):
         self.assertNotIn("draft.md", home)  # not committed, so not listed
         self.assertEqual(self.area.git(self.alpha, "status", "--porcelain").strip(), "?? docs/notes/draft.md")
 
+    def test_a_project_on_a_branch_that_is_not_connected_is_left_alone(self):
+        first = self.area.git(self.alpha, "rev-list", "--max-parents=0", "HEAD").strip()
+        self.area.start()
+        self.ingest()
+        self.area.git(self.alpha, "switch", "-q", "-c", "production", first)  # miki add was run on another branch
+        before = self.area.head(self.alpha)
+        done = self.ingest()
+        self.assertIn("alpha: production has no docs/wiki.md, so nothing was read or written there.", done.stdout)
+        self.assertEqual(self.area.head(self.alpha), before)
+        self.assertEqual(self.area.git(self.alpha, "status", "--porcelain"), "")
+        self.assertTrue((self.main / "raw" / "alpha" / "docs" / "wiki.md").is_file())  # the wiki keeps what it read before
+        self.assertIn("Its age is not known: the project is not on a branch that has it.", (self.main / "wiki" / "status.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain"), "")
+
     def test_sync_starts_no_agent(self):
         self.area.start()
         self.area.miki("sync", str(self.main))

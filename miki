@@ -269,6 +269,11 @@ def sync(main: Path) -> list[str]:
     for name, path in data["projects"].items():
         if git((main / path).resolve(), "rev-parse", "--verify", "--quiet", "HEAD").returncode:
             continue
+        if git((main / path).resolve(), "cat-file", "-e", f"HEAD:{POINTER}").returncode:  # connected on another branch
+            branch = git((main / path).resolve(), "branch", "--show-current").stdout.strip() or "the commit it is on"
+            print(f"{name}: {branch} has no {POINTER}, so nothing was read or written there. "
+                  f"Merge the branch miki add was run on, or run miki add again.")
+            continue
         keep_home((main / path).resolve())
         copy = main / "raw" / name
         held = {p.relative_to(copy).as_posix(): p.read_bytes() for p in copy.rglob("*") if p.is_file()} if copy.is_dir() else {}
@@ -304,7 +309,7 @@ def write_open(main: Path, data: dict) -> None:
         project, path = (main / data["projects"][name]).resolve(), "docs/" + held.name
         last = git(project, "log", "-1", "--format=%H %cs", "--", path).stdout.split()
         after = int(git(project, "rev-list", "--count", f"{last[0]}..HEAD", "--", ".", ":(exclude)docs").stdout.strip() or 0) if len(last) == 2 else 0
-        age = (f", last changed {last[1]}." if len(last) == 2 else ".") + (
+        age = (f", last changed {last[1]}." if len(last) == 2 else ". Its age is not known: the project is not on a branch that has it.") + (
             f" {after} commit{'' if after == 1 else 's'} outside `docs/` came after it." if after else "")
         parts.append(f"## {name}\n\n[{path}]({there}{held.name}){age}\n\n{body or 'Nothing is open.'}\n")
     put(main / OPEN, "# Status\n\nWhat is open in every project, written by miki from each project's "
