@@ -3,7 +3,9 @@
 
     miki init MAIN            make the wiki repo
     miki add MAIN PROJECT     the wiki reads PROJECT's docs/; PROJECT's agent reads the wiki, and
-                              says once, on the project's home page, what it is and what it uses
+                              says once, on the project's home page, what it is and what it uses.
+                              With --by-pull-request, for a project that takes changes by pull
+                              request: miki commits there only on a branch its remote does not have
     miki index PROJECT        list every file in PROJECT's docs/ on its home page, docs/wiki.md, and
                               print each link in docs/ that leads nowhere. No agent
     miki sync MAIN            bring each project's home page up to date, then copy its committed
@@ -43,6 +45,7 @@ LOG = "findings.jsonl"  # each wrong page and whether the repair fixed it, and e
 POINTER = "docs/wiki.md"  # a project's home page: what it is and uses, kept by its own agent, then every page in docs/
 STATUS = "docs/status.md"  # what is open in a project right now, kept by its own agent and read at the start of each session
 IS_STATUS = re.compile(r"raw/[^/]+/docs/status\.md$", re.IGNORECASE)  # a project's status page, as raw/ holds it
+BY_PR = "by_pull_request"  # in miki.json: the projects that take changes by pull request, where miki commits only on a new branch
 OPEN = "wiki/status.md"  # what is open in every project: written by miki, not the agent
 BLANK = ("# Status\n\nWhat is open right now, one line each. The Shared knowledge section of `AGENTS.md` says how to "
          "keep it.\n")  # fmt: skip
@@ -107,13 +110,17 @@ def init(main: Path) -> None:
     commit(main, "Start the wiki", "AGENTS.md", "CLAUDE.md", "miki.json", "wiki", "raw/docs/.keep")
 
 
-def add(main: Path, project: Path) -> None:
+def add(main: Path, project: Path, by_pull_request: bool = False) -> None:
     data = config(main)
-    path = os.path.relpath(project, main)
-    if data["projects"].get(project.name) != path:
-        data["projects"][project.name] = path
-        put(main / "miki.json", json.dumps(data, indent=2) + "\n")
+    data["projects"][project.name] = os.path.relpath(project, main)
+    if by_pull_request and project.name not in data.get(BY_PR, []):
+        data[BY_PR] = sorted([*data.get(BY_PR, []), project.name])
+    put(main / "miki.json", json.dumps(data, indent=2) + "\n")
     commit(main, f"Read {project.name}", "miki.json")
+    if project.name in data.get(BY_PR, []) and shared(project):
+        print(f"{project.name} takes changes by pull request, and its remote has the branch it is on, {shared(project)}. "
+              f"Nothing was written there. To connect it or bring it up to date, run this again on a new branch.")
+        return
     back = os.path.relpath(main / "wiki" / "index.md", project)
     block = (f"{START}\n## Shared knowledge\n\nThe team wiki is at `{back}`. It collects every project's `docs/`. "
              f"Before you use a data store, service or repo, look it up in the wiki and follow what other projects "
@@ -211,15 +218,27 @@ def index(project: Path, only: set[str] | None = None) -> list[str]:
     return broken
 
 
-def keep_home(project: Path) -> None:
+def shared(project: Path) -> str:
+    """The branch a project is on, when its remote has that branch too: a commit there is not miki's to make
+    in a project that takes changes by pull request."""
+    has = git(project, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    return "" if has.returncode else git(project, "branch", "--show-current").stdout.strip()
+
+
+def keep_home(project: Path, by_pull_request: bool = False) -> None:
     """Bring a project's home page up to date and commit it there, alone. It lists the files the
     project has committed, so the page never links a file that only one machine has. When the page
-    has changes of its own waiting, the list is written and the commit is left to the project."""
+    has changes of its own waiting, or the project takes changes by pull request and its remote has
+    the branch it is on, the list is written and the commit is left to the project."""
     if not (project / "docs").is_dir() or git(project, "rev-parse", "--verify", "--quiet", "HEAD").returncode:
         return
     waiting = git(project, "status", "--porcelain", "--", POINTER).stdout.strip()
     index(project, set(git(project, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", "docs").stdout.split("\0")))
-    if waiting:
+    if by_pull_request and shared(project):
+        if git(project, "status", "--porcelain", "--", POINTER).stdout.strip():
+            print(f"{project.name}: {POINTER} has a new list of pages. It is written and not committed: "
+                  f"this project takes changes by pull request, so the next one carries it.")
+    elif waiting:
         print(f"{project.name}: {POINTER} has changes of its own, so its list of pages is written and not committed.")
     else:
         commit(project, "List the pages in docs/", POINTER)
@@ -274,7 +293,7 @@ def sync(main: Path) -> list[str]:
             print(f"{name}: {branch} has no {POINTER}, so nothing was read or written there. "
                   f"Merge the branch miki add was run on, or run miki add again.")
             continue
-        keep_home((main / path).resolve())
+        keep_home((main / path).resolve(), name in data.get(BY_PR, []))
         copy = main / "raw" / name
         held = {p.relative_to(copy).as_posix(): p.read_bytes() for p in copy.rglob("*") if p.is_file()} if copy.is_dir() else {}
         fresh = committed((main / path).resolve())
@@ -608,14 +627,15 @@ def ingest(main: Path) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2 or argv[0] not in ("init", "add", "index", "sync", "check", "ingest"):
+    flags, argv = [a for a in argv if a.startswith("--")], [a for a in argv if not a.startswith("--")]
+    if len(argv) < 2 or flags not in ([], ["--by-pull-request"]) or (flags and argv[0] != "add") or argv[0] not in ("init", "add", "index", "sync", "check", "ingest"):
         print(__doc__)
         return 2
     where = Path(argv[1]).resolve()
     if argv[0] == "init":
         init(where)
     elif argv[0] == "add":
-        add(where, Path(argv[2]).resolve())
+        add(where, Path(argv[2]).resolve(), bool(flags))
     elif argv[0] == "index":
         if not (where / "docs").is_dir():
             print(f"{where.name} has no docs/ folder.")

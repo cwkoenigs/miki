@@ -186,6 +186,32 @@ class Sync(MikiTest):
         self.assertIn("Its age is not known: the project is not on a branch that has it.", (self.main / "wiki" / "status.md").read_text(encoding="utf-8"))
         self.assertEqual(self.area.git(self.main, "status", "--porcelain"), "")
 
+    def test_a_project_that_takes_changes_by_pull_request_gets_no_commit_on_a_branch_its_remote_has(self):
+        self.area.git(self.area.root, "init", "-q", "--bare", "remote.git")
+        self.area.git(self.alpha, "remote", "add", "origin", str(self.area.root / "remote.git"))
+        self.area.git(self.alpha, "push", "-q", "-u", "origin", "main")
+        start = self.area.head(self.alpha)
+        self.assertEqual(self.area.miki("init", str(self.main)).returncode, 0)
+        done = self.area.miki("add", str(self.main), str(self.alpha), "--by-pull-request")
+        self.assertIn("alpha takes changes by pull request, and its remote has the branch it is on, main. Nothing was written there.", done.stdout)
+        self.assertEqual((self.area.head(self.alpha), self.area.git(self.alpha, "status", "--porcelain")), (start, ""))
+        self.area.git(self.alpha, "switch", "-q", "-c", "connect")  # on a new branch, miki add commits as it always does
+        self.assertEqual(self.area.miki("add", str(self.main), str(self.alpha)).returncode, 0)
+        self.assertTrue((self.alpha / "docs" / "status.md").is_file())
+        self.assertEqual(self.area.git(self.alpha, "status", "--porcelain"), "")
+        self.area.git(self.alpha, "switch", "-q", "main")  # the pull request is merged, then a doc is added
+        self.area.git(self.alpha, "merge", "-q", "connect")
+        self.area.git(self.alpha, "push", "-q")
+        (self.alpha / "docs" / "notes" / "barns.md").write_text("# Barns\n\nB-3 holds 1200 head.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "A new note")
+        before = self.area.head(self.alpha)
+        done = self.ingest()
+        self.assertIn("alpha: docs/wiki.md has a new list of pages. It is written and not committed", done.stdout)
+        self.assertEqual(self.area.head(self.alpha), before)
+        self.assertEqual(self.area.git(self.alpha, "status", "--porcelain").strip(), "M docs/wiki.md")
+        self.assertIn("](notes/barns.md)", (self.alpha / "docs" / "wiki.md").read_text(encoding="utf-8"))
+        self.assertIn("B-3", self.area.wiki_text())  # the wiki still reads what the project committed
+
     def test_sync_starts_no_agent(self):
         self.area.start()
         self.area.miki("sync", str(self.main))
