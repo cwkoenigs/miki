@@ -36,6 +36,7 @@ AGENT_FILES = ("AGENTS.md", "CLAUDE.md")  # instructions for a project's agent, 
 LOG = "findings.jsonl"  # each wrong page and whether the repair fixed it, and each ingest's left-out files
 POINTER = "docs/wiki.md"  # what a project says it is and uses, kept by its own agent
 GAP = "\x00"  # where a <placeholder> or a tag was
+NOTE = re.compile(r"raw/[^/]+/docs/notes/.+")  # a project's note: a fact the code does not show
 CITED = re.compile(r"raw/[^\s()\[\]`'\",;<>]+")  # a source, as a wiki page names it
 DECISIONS = "wiki/decisions.md"  # every ADR, its status and what replaced it: written by miki, not the agent
 ADR = re.compile(r"raw/([^/]+)/docs/adr/(\d+)[^/]*\.md$")  # a decision: raw/<project>/docs/adr/003-name.md
@@ -245,6 +246,10 @@ def check(main: Path, data: dict) -> list[str]:
         if missing:
             found.append(f"{f} states {show(missing)}, which the wiki does not")
 
+    # A project's note that no page cites. A note is never left out: another project will need it.
+    covered = {f for body in wiki.values() for c in CITED.findall(body) for f in sources(c.rstrip(".:"))}
+    found += [f"{f} is a note, which no wiki page cites" for f in sorted(raw) if NOTE.match(f) and raw[f].strip() and f not in covered]
+
     # Two or more pointers say they use the same thing, and no topic page that cites the project covers it.
     topics = {page: body.lower() for page, body in wiki.items() if not page.startswith("wiki/projects/") and page != "wiki/index.md"}
     used = {name: uses(raw.get(f"raw/{name}/{POINTER}", "")) for name in data["projects"]}
@@ -383,7 +388,7 @@ def left_out(finding: str) -> bool:
 
 def about(finding: str) -> str:
     """The file a finding is about, and what kind it is, so the same one can be found again."""
-    return finding.split(" which ")[0] if " cites " in finding or " uses " in finding else " ".join(finding.split()[:2])
+    return finding.split(" which ")[0] if " cites " in finding or " uses " in finding or " is a note, " in finding else " ".join(finding.split()[:2])
 
 
 def ingest(main: Path) -> int:

@@ -17,7 +17,7 @@ When told to ingest, read only the files listed as changed. Read a project's poi
 3. When a source gives a fact an id, such as `F-001`, keep it next to the fact. Never make up an id.
 4. When two sources disagree, write both, each with its source. Do not pick one.
 5. When a source changed, replace the old fact. Do not keep its old id.
-6. Leave out release history and anything only one project cares about.
+6. Leave out release history and anything only one project cares about. Never leave out a file in `docs/notes/`: put its facts on the page of the thing they are about, such as a data store or a service, or on the project's page when they are about nothing shared, and cite the note.
 7. End each fact with its source, such as `(raw/p001/docs/notes/orders-finding.md)`.
 8. Keep `wiki/index.md` in two sections, `## Projects` first and then `## Topics`, with one line per page: a link and what the page is about. End it with a link to `decisions.md`.
 
@@ -28,4 +28,5 @@ After an ingest, `miki` checks what has to be exact: every name in code font, an
 - **A page states something its source does not.** Open the source and write the fact as the source has it, copied exactly. If another source has it, name that source too. If no source has it, take it out.
 - **A page cites a file that is gone.** Take the fact out, unless another source still states it.
 - **A page cites a decision that another one replaced.** Say it was replaced and cite the decision that replaced it, or take the old one out.
+- **A note that no wiki page cites.** Put the note's facts on the page of the thing they are about, or on the project's page when they are about nothing shared, and cite the note.
 - **A project uses something another project also uses, and no topic page covers it for that project.** On the page of that thing, add what the project uses it for, citing the project's pointer or the doc that says so. Make the page if it is missing.

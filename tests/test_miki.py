@@ -152,6 +152,17 @@ class CheckAndLog(MikiTest):
         self.assertIn("Billing", self.area.wiki_text())
         self.assertTrue([line for line in self.area.log() if " uses " in line.get("finding", "")][0]["fixed"])
 
+    def test_a_note_no_page_cites_is_found_and_repaired(self):
+        self.area.start()
+        self.ingest()
+        note = "raw/alpha/docs/notes/orders.md"
+        page = self.main / "wiki" / "alpha.md"
+        page.write_text("".join(line for line in page.read_text(encoding="utf-8").splitlines(True) if note not in line), encoding="utf-8")
+        self.assertIn(f"{note} is a note, which no wiki page cites", self.area.miki("check", str(self.main)).stdout)
+        self.ingest()  # nothing changed in alpha, so the only call is the repair
+        self.assertEqual(self.area.calls()[-1].split(".")[0], "Repair")
+        self.assertIn(note, self.area.wiki_text())
+        self.assertTrue([line for line in self.area.log() if " is a note, " in line.get("finding", "")][0]["fixed"])
 
     def test_a_used_name_matches_without_the_or_api(self):
         self.area.start()
