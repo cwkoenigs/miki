@@ -117,9 +117,14 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
 3. **Settle each thing the judge printed.** Open the lines it gives and read them. The judge is
    often wrong, so decide from the lines and the code around them, not from the flag.
    - The project depends on it: add a line under `## Uses`, `- Name — what for`.
-   - It is only named, or it is part of something already listed, or it is another thing with the
-     same word: add a line under `## Not used`, `- Name — why it is named, and where`. Start the
-     heading below `## Uses` when the page has none.
+   - It is part of something already listed, such as a command that belongs to a listed service:
+     name it on that thing's line under `## Uses`. A name written anywhere on a line is settled.
+     Do not put it under `## Not used`: it is used.
+   - It is only named, or it is another thing with the same word: add a line under `## Not used`,
+     `- Name — why it is named, and where`. Start the heading below `## Uses` when the page has
+     none.
+   - It is used, but is not a platform, a service or a repo, such as git or a library in one
+     test: put it under `## Not used` and say exactly that in the reason.
    - You cannot tell: ask the user, with the lines.
    A settled thing is not printed again. Both lists are what the judge learns from next, so write
    what is true, never a line only to quiet the check.
