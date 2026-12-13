@@ -51,8 +51,8 @@ class Add(MikiTest):
         (self.alpha / "CLAUDE.md").write_text("# CLAUDE.md\n\nOwn notes.\n", encoding="utf-8")
         self.area.commit(self.alpha, "Own notes")
         self.area.start()
-        self.assertEqual((self.alpha / "CLAUDE.md").read_text(encoding="utf-8"), "# CLAUDE.md\n\nOwn notes.\n\n@AGENTS.md\n")
-        self.assertEqual((self.area.root / "beta" / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n")
+        self.assertEqual((self.alpha / "CLAUDE.md").read_text(encoding="utf-8"), "# CLAUDE.md\n\nOwn notes.\n\n@AGENTS.md\n@docs/status.md\n")
+        self.assertEqual((self.area.root / "beta" / "CLAUDE.md").read_text(encoding="utf-8"), "@AGENTS.md\n@docs/status.md\n")
         before = self.area.state()
         self.area.start()
         self.assertEqual(self.area.state(), before)
@@ -95,6 +95,68 @@ class Add(MikiTest):
         self.assertEqual(len(self.area.calls()), calls + 1)
 
 
+class Status(MikiTest):
+    """What is open right now: one page in each project, read at the start of every session, and one
+    page in the wiki for all of them."""
+
+    def open_page(self) -> str:
+        return (self.main / "wiki" / "status.md").read_text(encoding="utf-8")
+
+    def leave_open(self, text: str) -> None:
+        with (self.alpha / "docs" / "status.md").open("a", encoding="utf-8") as page:
+            page.write(text)
+        self.area.commit(self.alpha, "Leave something open")
+
+    def test_add_starts_the_page_and_every_session_reads_it(self):
+        (self.alpha / "CLAUDE.md").write_text("Own notes.\n\n@AGENTS.md\n", encoding="utf-8")  # connected before there was a status page
+        self.area.commit(self.alpha, "Own notes")
+        self.area.start()
+        self.assertTrue((self.alpha / "docs" / "status.md").read_text(encoding="utf-8").startswith("# Status\n"))
+        self.assertEqual((self.alpha / "CLAUDE.md").read_text(encoding="utf-8"), "Own notes.\n\n@AGENTS.md\n@docs/status.md\n")
+        self.assertIn("`docs/status.md` holds what is open right now", (self.alpha / "AGENTS.md").read_text(encoding="utf-8"))
+        home = (self.alpha / "docs" / "wiki.md").read_text(encoding="utf-8")
+        self.assertIn("Do not edit this list.\n\n- [Status](status.md)\n", home)  # first on the home page
+        self.assertEqual(self.area.git(self.alpha, "status", "--porcelain"), "")
+
+    def test_a_page_the_project_already_keeps_is_left_as_it_is(self):
+        (self.alpha / "docs" / "status.md").write_text("# Status\n\n## Next\n\n- Ship N-7.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Our own status")
+        self.area.start()
+        self.assertEqual((self.alpha / "docs" / "status.md").read_text(encoding="utf-8"), "# Status\n\n## Next\n\n- Ship N-7.\n")
+
+    def test_what_is_open_reaches_the_wiki_with_no_agent(self):
+        self.area.start()
+        self.ingest()
+        calls = len(self.area.calls())
+        self.assertIn("## alpha\n\n[docs/status.md](../raw/alpha/docs/status.md), last changed ", self.open_page())
+        self.assertIn("Nothing is open.", self.open_page())
+        self.leave_open("\n## Waiting on Dana\n\n- Which view holds Q-42? Asked 2026-12-13, see [the note](notes/orders.md) and https://example.invalid/q.\n")
+        done = self.ingest()
+        self.assertEqual(len(self.area.calls()), calls, done.stdout)  # a status page is copied, not read by an agent
+        page = self.open_page()
+        self.assertIn("### Waiting on Dana\n\n- Which view holds Q-42? Asked 2026-12-13, see [the note](../raw/alpha/docs/notes/orders.md) "
+                      "and https://example.invalid/q.", page)  # fmt: skip
+        self.assertNotIn("Q-42", "".join(p.read_text(encoding="utf-8") for p in (self.main / "wiki").glob("*.md") if p.name != "status.md"))
+        self.assertIn("(status.md)", (self.main / "wiki" / "index.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain"), "")
+        self.assertEqual(self.area.miki("check", str(self.main)).stdout.strip(), "The wiki and its sources agree.")
+        before = self.area.state()
+        self.ingest()
+        self.assertEqual(self.area.state(), before)
+
+    def test_work_that_came_after_the_page_shows(self):
+        self.area.start()
+        self.ingest()
+        self.assertNotIn("came after it", self.open_page())
+        (self.alpha / "job.py").write_text("print(1)\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Work, with the status page left alone")
+        calls = len(self.area.calls())
+        self.ingest()
+        self.assertIn("1 commit outside `docs/` came after it.", self.open_page())
+        self.assertEqual(len(self.area.calls()), calls)
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain"), "")
+
+
 class Sync(MikiTest):
     def test_copies_committed_docs_and_prose_only(self):
         self.area.start()
@@ -103,7 +165,7 @@ class Sync(MikiTest):
         raw = self.main / "raw" / "alpha"
         copied = sorted(p.relative_to(raw).as_posix() for p in raw.rglob("*") if p.is_file())
         self.assertEqual(copied, ["CHANGELOG.md", "README.md", "docs/adr/0001-read-orders-through-a-view.md",
-                                  "docs/notes/orders.md", "docs/wiki.md"])  # fmt: skip
+                                  "docs/notes/orders.md", "docs/status.md", "docs/wiki.md"])  # fmt: skip
         home = (raw / "docs" / "wiki.md").read_text(encoding="utf-8")  # the home page miki keeps in the project
         self.assertIn("### notes\n\n- [", home)
         self.assertIn("](notes/orders.md)", home)
@@ -326,6 +388,8 @@ class Index(MikiTest):
         finding = "wiki/index.md has no link to raw/fleet/docs/wiki.md, the home page of fleet's docs"
         self.assertTrue([c for c in self.area.calls() if c.startswith("Repair.") and finding in c])
         self.assertIn("(../raw/fleet/docs/wiki.md)", (self.main / "wiki" / "index.md").read_text(encoding="utf-8"))
+        self.assertTrue([c for c in self.area.calls() if c.startswith("Repair.") and "has no link to wiki/status.md" in c])
+        self.assertIn("(status.md)", (self.main / "wiki" / "index.md").read_text(encoding="utf-8"))
         self.assertTrue((self.main / "raw" / "fleet" / "docs" / "handoffs" / "2026-11-15-from-the-old-tool.md").is_file())
         self.assertNotIn("has no link to", self.area.miki("check", str(self.main)).stdout)
 

@@ -13,9 +13,10 @@
                               repair any page that is wrong, write the decisions page, log each
                               finding, then commit
 
-A project gets one block in its AGENTS.md, a line in its CLAUDE.md that leads to it, and its home
-page, docs/wiki.md. Nothing else. Every command can be run again:
-when nothing changed, it changes nothing and starts no agent.
+A project gets one block in its AGENTS.md, two lines in its CLAUDE.md that lead to the block and to
+its status page, its home page, docs/wiki.md, and its status page, docs/status.md: what is open
+right now. Nothing else. wiki/status.md shows what is open in every project. Every command can be
+run again: when nothing changed, it changes nothing and starts no agent.
 """
 
 from __future__ import annotations
@@ -40,8 +41,14 @@ PROSE = (".md", ".rst")  # where a project writes down what it knows, in docs/ o
 AGENT_FILES = ("AGENTS.md", "CLAUDE.md")  # instructions for a project's agent, not knowledge
 LOG = "findings.jsonl"  # each wrong page and whether the repair fixed it, and each ingest's left-out files
 POINTER = "docs/wiki.md"  # a project's home page: what it is and uses, kept by its own agent, then every page in docs/
+STATUS = "docs/status.md"  # what is open in a project right now, kept by its own agent and read at the start of each session
+IS_STATUS = re.compile(r"raw/[^/]+/docs/status\.md$", re.IGNORECASE)  # a project's status page, as raw/ holds it
+OPEN = "wiki/status.md"  # what is open in every project: written by miki, not the agent
+BLANK = ("# Status\n\nWhat is open right now, one line each. The Shared knowledge section of `AGENTS.md` says how to "
+         "keep it.\n")  # fmt: skip
 PAGES = ("<!-- miki:pages:start -->", "<!-- miki:pages:end -->")  # the list of pages on the home page: written by miki
 LINK = re.compile(r"\]\(\s*<?([^)\s>]+)>?[^)]*\)")  # where a markdown link leads
+LINK_START = re.compile(r"(\]\(\s*<?)([^)\s>]+)")  # a markdown link, up to the end of where it leads
 GAP = "\x00"  # where a <placeholder> or a tag was
 NOTE = re.compile(r"raw/[^/]+/docs/notes/.+")  # a project's note: a fact the code does not show
 CITED = re.compile(r"raw/[^\s()\[\]`'\",;<>]+")  # a source, as a wiki page names it
@@ -122,7 +129,26 @@ def add(main: Path, project: Path) -> None:
              f"- `docs/adr/`: Write each decision as `docs/adr/NNN-name.md`, one decision per file: a `# ` title, "
              f"then `## Status` with proposed, accepted, superseded or rejected on the next line. When it replaces a "
              f"decision, add a line `Supersedes: ADR-NNN`, or `Supersedes: project/ADR-NNN` for another project's, "
-             f"and set this project's replaced decision to superseded.\n{END}\n")  # fmt: skip
+             f"and set this project's replaced decision to superseded.\n\n"
+             f"`{STATUS}` holds what is open right now, so that the next session, yours or anyone's, picks up "
+             f"where this one stopped. Read it before you start. It is the only place for this: write no handoff "
+             f"note, and keep no status in your own memory.\n\n"
+             f"- One line for each open thing, under `## Waiting on <name>` (one section for each person an answer "
+             f"or an action has to come from, the person you work for first), `## Known wrong` (found and not "
+             f"fixed) or `## Next` (what can be done without an answer). A section with nothing in it is taken out.\n"
+             f"- A line says what is open, the date it came up, and where the detail already is: a pull request, a "
+             f"file, an email by its date. Do not repeat the detail. For someone outside the team, add how they "
+             f"were last reached: email, call or visit, and the date. When you are told of a call or a visit, put "
+             f"it on the line in that turn.\n"
+             f"- Add the line in the turn a thing is left open: before you ask a question in chat, and before you "
+             f"end with something found and not fixed. Take the line out in the change that closes it. Change only "
+             f"the lines that changed, since another session may be writing the file too.\n"
+             f"- Commit it with the work, or alone, the way this repo takes a change to its docs, when no work "
+             f"carries it.\n"
+             f"- When asked what is next or where things stand, bring the file up to date first, then answer from "
+             f"it.\n"
+             f"- Text written to or by someone outside the team, such as a draft reply or an email, stays out of "
+             f"git. Keep it in a folder git ignores and put its path on the line.\n{END}\n")  # fmt: skip
     agents = project / "AGENTS.md"
     text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
     if START in text:
@@ -130,13 +156,18 @@ def add(main: Path, project: Path) -> None:
     else:
         text = text + ("\n" if text else "") + block
     put(agents, text)
-    note = project / "CLAUDE.md"  # what Claude Code reads: it has to lead to the block
-    if not note.is_symlink():
+    note = project / "CLAUDE.md"  # what Claude Code reads at the start of a session and again when its context fills
+    if not note.is_symlink():  # it has to lead to the block, and to hold what is open
         said = note.read_text(encoding="utf-8") if note.is_file() else ""
-        if "@AGENTS.md" not in said:
-            put(note, said + ("\n" if said and not said.endswith("\n") else "") + ("\n" if said else "") + "@AGENTS.md\n")
+        missing = [line for line in ("@AGENTS.md", "@" + STATUS) if line not in said.split()]
+        if missing:
+            gap = "" if not said or said.rstrip("\n").endswith("@AGENTS.md") else "\n"
+            put(note, said + ("\n" if said and not said.endswith("\n") else "") + gap + "".join(f"{line}\n" for line in missing))
     commit(project, "Read the shared wiki", "AGENTS.md", *([] if note.is_symlink() else ["CLAUDE.md"]))
     (project / "docs").mkdir(exist_ok=True)
+    if not (project / STATUS).is_file():  # also true of a docs/STATUS.md where capitals do not count
+        put(project / STATUS, BLANK)
+        commit(project, "Start the status page", STATUS)
     keep_home(project)
     describe(project)
 
@@ -147,9 +178,10 @@ def index(project: Path, only: set[str] | None = None) -> list[str]:
     agent wrote on the page is kept. With `only`, list just those files, by their path in the project.
     Returns each link in docs/ that leads nowhere."""
     docs, home = project / "docs", project / POINTER
-    files = sorted(p for p in docs.rglob("*") if p.is_file() and p != home
-                   and (only is None or p.relative_to(project).as_posix() in only)
-                   and not any(part.startswith(".") for part in p.relative_to(docs).parts))  # fmt: skip
+    files = sorted((p for p in docs.rglob("*") if p.is_file() and p != home
+                    and (only is None or p.relative_to(project).as_posix() in only)
+                    and not any(part.startswith(".") for part in p.relative_to(docs).parts)),
+                   key=lambda p: (p.relative_to(project).as_posix().lower() != STATUS, p))  # what is open comes first
     texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in files if p.suffix in PROSE}
     groups: dict[str, list[str]] = {}
     for path in files:
@@ -249,8 +281,34 @@ def sync(main: Path) -> list[str]:
     now = digest(main)
     old = data["ingested"]
     waiting = sorted(f for f in set(now) | set(old) if now.get(f) != old.get(f))
+    write_open(main, data)
     print(f"{len(waiting)} file(s) wait for an ingest" + (": " + ", ".join(waiting) if waiting else "."))
     return waiting
+
+
+def write_open(main: Path, data: dict) -> None:
+    """wiki/status.md, from each project's docs/status.md in raw/ alone: what is open in every project, and
+    how much work came after the page was last changed, so a page nobody kept up shows."""
+    parts = []
+    for name in sorted(data["projects"]):
+        held = next((p for p in sorted((main / "raw" / name / "docs").glob("*")) if IS_STATUS.match(p.relative_to(main).as_posix())), None)
+        if held is None:
+            parts.append(f"## {name}\n\nNo `{STATUS}` yet. `miki add` starts one.\n")
+            continue
+        lines = held.read_text(encoding="utf-8", errors="replace").splitlines()
+        first = next((n for n, line in enumerate(lines) if line.startswith("## ")), len(lines))
+        there = f"../raw/{name}/docs/"  # a link in the project's page, from this one
+        body = LINK_START.sub(lambda m: m.group(0) if re.match(r"[a-z][a-z0-9+.-]*:|/|#", m.group(2), re.IGNORECASE)
+                              else m.group(1) + there + m.group(2),
+                              "\n".join("#" + line if line.startswith("#") else line for line in lines[first:]).strip())  # fmt: skip
+        project, path = (main / data["projects"][name]).resolve(), "docs/" + held.name
+        last = git(project, "log", "-1", "--format=%H %cs", "--", path).stdout.split()
+        after = int(git(project, "rev-list", "--count", f"{last[0]}..HEAD", "--", ".", ":(exclude)docs").stdout.strip() or 0) if len(last) == 2 else 0
+        age = (f", last changed {last[1]}." if len(last) == 2 else ".") + (
+            f" {after} commit{'' if after == 1 else 's'} outside `docs/` came after it." if after else "")
+        parts.append(f"## {name}\n\n[{path}]({there}{held.name}){age}\n\n{body or 'Nothing is open.'}\n")
+    put(main / OPEN, "# Status\n\nWhat is open in every project, written by miki from each project's "
+                     f"`{STATUS}`. Do not edit this page: change the line in its project.\n\n" + "\n".join(parts))
 
 
 def specifics(text: str) -> set[str]:
@@ -302,7 +360,7 @@ def check(main: Path, data: dict) -> list[str]:
     now = digest(main)
     raw = {f: text((main / f).read_bytes()) for f in now}
     wiki = {page: p.read_text(encoding="utf-8") for p in sorted((main / "wiki").rglob("*.md"))
-            if (page := p.relative_to(main).as_posix()) != DECISIONS}  # fmt: skip
+            if (page := p.relative_to(main).as_posix()) not in (DECISIONS, OPEN)}  # fmt: skip
     known = " ".join("\n".join([*wiki.values(), *data["projects"]]).split())
     names = " ".join([*data["projects"], *raw, *wiki])
     every = "\n".join(raw.values())
@@ -328,6 +386,8 @@ def check(main: Path, data: dict) -> list[str]:
     # A source this ingest read states it, and the wiki does not: the agent left it out.
     unread = {f: body for f, body in raw.items() if now[f] != data["ingested"].get(f)}
     for f, body in unread.items():
+        if IS_STATUS.match(f):  # what is open changes daily: miki copies it to wiki/status.md, and no other page holds it
+            continue
         if START in body and END in body:
             body = body[: body.index(START)] + body[body.index(END) + len(END) :]
         missing = {word for word in specifics(body) if not stated(word, known)}
@@ -342,6 +402,8 @@ def check(main: Path, data: dict) -> list[str]:
     linked = {os.path.normpath(os.path.join("wiki", target.split("#")[0])) for target in LINK.findall(wiki.get("wiki/index.md", ""))}
     found += [f"wiki/index.md has no link to {home}, the home page of {name}'s docs" for name in sorted(data["projects"])
               if (home := f"raw/{name}/{POINTER}") in raw and home not in linked]  # fmt: skip
+    if any(IS_STATUS.match(f) for f in raw) and OPEN not in linked:
+        found.append(f"wiki/index.md has no link to {OPEN}, what is open in every project")
 
     # Two or more pointers say they use the same thing, and no topic page that cites the project covers it.
     topics = {page: body.lower() for page, body in wiki.items() if not page.startswith("wiki/projects/") and page != "wiki/index.md"}
@@ -505,10 +567,12 @@ def ingest(main: Path) -> int:
     settled = data.get("open", [])  # what the last repair left as it was: not asked again
     found = check(main, data)
     if not waiting and found == settled:
+        commit(main, "Update what is open", OPEN)  # work in a project came after its status page
         print("Nothing to ingest, so no agent was started.")
         return 0
+    reading = [f for f in waiting if not IS_STATUS.match(f)]  # a status page is copied by miki: no agent reads it
     said = "Its rules changed, so bring every page in line with them. Read again: " if rules else "Changed since the last ingest: "
-    if waiting and not agent(main, "Ingest. Follow AGENTS.md. " + said + ", ".join(waiting)):
+    if reading and not agent(main, "Ingest. Follow AGENTS.md. " + said + ", ".join(reading)):
         return 1
     new = [f for f in check(main, data) if f not in settled]
     wrong = [f for f in new if not left_out(f) and not for_project(f)]
@@ -517,6 +581,7 @@ def ingest(main: Path) -> int:
         if not agent(main, "Repair. Follow AGENTS.md. The check found: " + "; ".join(f"{i}) {f}" for i, f in enumerate(wrong, 1))):
             return 1
     write_decisions(main)
+    write_open(main, data)
     still = {about(f) for f in check(main, data)}  # before the sources count as read
     date = time.strftime("%Y-%m-%d %H:%M")
     lines = [{"date": date, "finding": f, "kind": "wrong", "fixed": about(f) not in still} for f in wrong]

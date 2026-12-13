@@ -6,6 +6,7 @@ This repo is the shared wiki. `wiki/` is written by an agent and read by people 
 - `raw/docs/` holds documents that belong to no project. People drop them in.
 - Never edit anything in `raw/`.
 - `wiki/decisions.md` lists every decision in `raw/<project>/docs/adr/`, its status and what replaced it. `miki` writes it from the ADRs. Never edit it.
+- `wiki/status.md` lists what is open in every project, copied from each `raw/<project>/docs/status.md`. `miki` writes it. Never edit it.
 
 ## Ingest
 
@@ -17,9 +18,9 @@ When told to ingest, read only the files listed as changed. Read a project's hom
 3. When a source gives a fact an id, such as `F-001`, keep it next to the fact. Never make up an id.
 4. When two sources disagree, write both, each with its source. Do not pick one.
 5. When a source changed, replace the old fact. Do not keep its old id.
-6. Leave out release history and anything only one project cares about. Never leave out a file in `docs/notes/`: put its facts on the page of the thing they are about, such as a data store or a service, or, when they are about nothing shared, say in one line on the project's page what the note is about, and cite the note.
+6. Leave out release history and anything only one project cares about. Leave out what a project's `docs/status.md` says too: what is open changes daily, and `wiki/status.md` already shows it. Never leave out a file in `docs/notes/`: put its facts on the page of the thing they are about, such as a data store or a service, or, when they are about nothing shared, say in one line on the project's page what the note is about, and cite the note.
 7. End each fact with its source, such as `(raw/p001/docs/notes/orders-finding.md)`.
-8. Keep `wiki/index.md` in two sections, `## Projects` first and then `## Topics`, with one line per page: a link and what the page is about. On each project's line, also link the project's own docs: `[docs](../raw/<project>/docs/wiki.md)`. End the index with a link to `decisions.md`.
+8. Keep `wiki/index.md` in two sections, `## Projects` first and then `## Topics`, with one line per page: a link and what the page is about. On each project's line, also link the project's own docs: `[docs](../raw/<project>/docs/wiki.md)`. End the index with two links: `[What is open](status.md)` and `decisions.md`.
 
 ## Repair
 
@@ -30,4 +31,5 @@ After an ingest, `miki` checks what has to be exact: every name in code font, an
 - **A page cites a decision that another one replaced.** Say it was replaced and cite the decision that replaced it, or take the old one out.
 - **A note that no wiki page cites.** Put the note's facts on the page of the thing they are about, or, when they are about nothing shared, say in one line on the project's page what the note is about. Cite the note.
 - **The index has no link to a project's docs.** On that project's line under `## Projects` in `wiki/index.md`, add `[docs](../raw/<project>/docs/wiki.md)`.
+- **The index has no link to `wiki/status.md`.** At the end of `wiki/index.md`, beside the link to `decisions.md`, add `[What is open](status.md)`.
 - **A project uses something another project also uses, and no topic page covers it for that project.** On the page of that thing, add what the project uses it for, citing the project's pointer or the doc that says so. Make the page if it is missing.
