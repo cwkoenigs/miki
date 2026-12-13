@@ -738,7 +738,8 @@ def main(argv: list[str]) -> int:
         if not (where / "docs").is_dir():
             print(f"{where.name} has no docs/ folder.")
             return 2
-        found = [*misplaced(where), *index(where)]
+        kept = git(where, "ls-files", "-co", "--exclude-standard", "-z", "--", "docs")  # not what git ignores: it may be private
+        found = [*misplaced(where), *index(where, None if kept.returncode else set(kept.stdout.split("\0")))]
         print("\n".join(found) if found else f"{where.name}: every file in docs/ is on {POINTER}, every link leads somewhere, "
                                               f"and nothing is out of place.")
         return 1 if found else 0

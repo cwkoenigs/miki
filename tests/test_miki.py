@@ -527,6 +527,17 @@ class Index(MikiTest):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn("nothing is out of place", done.stdout)
 
+    def test_a_file_git_ignores_is_not_listed(self):
+        self.area.git(self.fleet, "init", "-q", "-b", "main")
+        (self.fleet / ".gitignore").write_text("docs/drafts/\n", encoding="utf-8")
+        (self.fleet / "docs" / "drafts").mkdir()
+        (self.fleet / "docs" / "drafts" / "reply.md").write_text("# A private draft\n", encoding="utf-8")
+        (self.fleet / "docs" / "fresh.md").write_text("# Not committed yet\n", encoding="utf-8")
+        self.assertEqual(self.area.miki("index", str(self.fleet)).returncode, 0)
+        home = self.home.read_text(encoding="utf-8")
+        self.assertNotIn("drafts", home)
+        self.assertIn("- [Not committed yet](fresh.md)", home)
+
     def test_a_link_that_leads_nowhere_is_printed(self):
         (self.fleet / "docs" / "runners.md").write_text("# Runners\n\nSee [the plan](plans/gone.md#part-2) and [the site](https://example.com).\n", encoding="utf-8")
         done = self.area.miki("index", str(self.fleet))

@@ -66,7 +66,9 @@ the repo takes changes by pull request.
 2. **A decision outside `docs/adr/`.** Move it with `git mv` to `docs/adr/<NNN>-<slug>.md`, where
    `NNN` is the next number after the highest there. Keep the numbers the repo already has. Take
    the files in the order of their dates. Under the title add `## Status` and, on the next line,
-   one word: `accepted`, `proposed`, `superseded` or `rejected`. Change nothing else in the file.
+   one word: `accepted`, `proposed`, `superseded` or `rejected`. When the old name carried a
+   date and the file has no date line, add `## Date` with that date, so the move loses nothing.
+   Change nothing else in the file.
 3. **A decision with no status miki can read.** Add the same two lines.
 4. **Which word.** Take it from the file when the file says. Otherwise settle it from evidence in
    the repo, not from memory: `accepted` when what it decided shipped (its pull request merged,
