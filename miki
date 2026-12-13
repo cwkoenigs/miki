@@ -2,8 +2,9 @@
 """miki-kit: one wiki curated from what every project already writes down.
 
     miki init MAIN            make the wiki repo
-    miki install MAIN         on this machine: put miki on the PATH, give the agents miki's skill, and
-                              note MAIN in ~/.miki as the wiki the skill uses
+    miki install MAIN [JUDGE] on this machine: put miki on the PATH, give the agents miki's skill, and
+                              note MAIN in ~/.miki as the wiki the skill uses. With JUDGE, the folder
+                              of a trained judge, try it once and note it in ~/.config/miki/judge.json
     miki new MAIN PROJECT TYPE [PURPOSE]
                               make PROJECT, a new repo, from the template MAIN/templates/TYPE, or
                               with only its docs when TYPE is plain, and connect it as miki add
@@ -13,8 +14,10 @@
                               With --by-pull-request, for a project that takes changes by pull
                               request: miki commits there only on a branch its remote does not have
     miki index PROJECT        list every file in PROJECT's docs/ on its home page, docs/wiki.md, and
-                              print each link in docs/ that leads nowhere and each thing that is
-                              out of place, such as a decision outside docs/adr/. No agent
+                              print each link in docs/ that leads nowhere, each thing that is out of
+                              place, such as a decision outside docs/adr/, and, where a judge is
+                              installed, each thing the code may use that `## Uses` leaves out, with
+                              the lines that show it. No agent
     miki sync MAIN            bring each project's home page up to date, then copy its committed
                               docs/ and prose into raw/. No agent
     miki check MAIN           compare the wiki with its sources, and print what does not match. No agent
@@ -74,6 +77,12 @@ DESCRIBE = ("Describe. Write the top of docs/wiki.md, this project's home page, 
             "AGENTS.md says: under the title, two sentences on what this project is, then `## Uses`, with one line "
             "for each platform, service or repo it depends on. Find them by reading the code and its config, and "
             "list only what you find. Keep the `## Pages` list below as it is. Change no other file.")
+NOT_USED = "Not used"  # the heading on a home page for what the project names and does not use, each with its reason
+SHOWN = 5  # how many things the judge found are printed at once, strongest first
+TOKEN = re.compile(r"[a-z0-9][a-z0-9.\-/'&+]*[a-z0-9+]|[a-z0-9]")  # a word, as the judge's training read one
+LOCKS = {"uv.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "cargo.lock", "pixi.lock", "bun.lockb", "pdm.lock"}
+NOT_CODE = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", "site-packages", "vendor", ".next"}
+KINDS = ("ci", "container", "deps", "readme", "tests", "docs", "code", "config")  # the kinds of file a mention is in, in the order they take turns
 PROJECT_SIDE = ("has no status miki can read", "all have the number", "which no ADR is", "which leads back to it",
                 ", but its status is", " rules out")  # findings only the project can settle: no wiki repair
 
@@ -119,9 +128,10 @@ def init(main: Path) -> None:
     commit(main, "Start the wiki", "AGENTS.md", "CLAUDE.md", "miki.json", "wiki", "raw/docs/.keep")
 
 
-def install(main: Path) -> None:
+def install(main: Path, bundle: Path | None = None) -> int:
     """Set this machine up: `miki` on the PATH, miki's skill where Claude Code finds skills, and the wiki's
-    folder in ~/.miki, where the skill reads it. Each is a link to this kit, so the kit's changes are live."""
+    folder in ~/.miki, where the skill reads it. Each is a link to this kit, so the kit's changes are live.
+    With a judge's folder, have the judge read one line, and note the folder only when it answers."""
     home = Path.home()
     for link, target in ((home / ".local" / "bin" / "miki", KIT / "miki"), (home / ".claude" / "skills" / "miki", KIT / "skill")):
         if link.exists() and not link.is_symlink():
@@ -134,6 +144,18 @@ def install(main: Path) -> None:
             print(f"{link} now leads to {target}")
     if put(home / ".miki", f"{main}\n"):
         print(f"{home / '.miki'} names the wiki: {main}")
+    if bundle is None:
+        return 0
+    try:
+        settings = json.loads((bundle / "judge.json").read_text(encoding="utf-8"))
+        json.loads((bundle / "names.json").read_text(encoding="utf-8"))
+        scores(bundle, settings, {"Snowflake": ["README.md: The nightly job loads the tables into Snowflake."]})
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as why:
+        print(f"The judge in {bundle} did not answer, so it was not noted: {why}")
+        return 1
+    if put(home / ".config" / "miki" / "judge.json", json.dumps({"bundle": str(bundle)}, indent=2) + "\n"):
+        print(f"{home / '.config' / 'miki' / 'judge.json'} names the judge: {bundle}")
+    return 0
 
 
 def misplaced(project: Path) -> list[str]:
@@ -565,17 +587,171 @@ def same(name: str) -> str:
     return name[:-4] if name.endswith(" api") else name
 
 
-def uses(pointer: str) -> list[str]:
-    """The names under a pointer's `## Uses`: each line's text before its dash, colon, comma or bracket."""
+def listed(pointer: str, heading: str = "uses") -> list[tuple[str, str]]:
+    """The lines under one heading of a pointer: each one's name, which is its text before its dash, colon,
+    comma or bracket, and what the line says after the name."""
     found, inside = [], False
     for line in pointer.splitlines():
         if line.startswith("#"):
-            inside = line.strip("# ").lower() == "uses"
+            inside = line.strip("# ").lower() == heading.lower()
         elif inside and re.match(r"\s*[-*] ", line):
-            name = re.split(r" [\u2013\u2014-] |[:,(]", re.sub(r"^\s*[-*] ", "", line), maxsplit=1)[0]
+            name, *rest = re.split(r" [\u2013\u2014-] |[:,(]", re.sub(r"^\s*[-*] ", "", line), maxsplit=1)
             if name.strip(" *`"):
-                found.append(name.strip(" *`"))
+                found.append((name.strip(" *`"), "".join(rest).strip()))
     return found
+
+
+def uses(pointer: str) -> list[str]:
+    """The names under a pointer's `## Uses`."""
+    return [name for name, _ in listed(pointer)]
+
+
+def kind(path: str) -> str:
+    """The kind of file a mention is in. The judge was trained on these kinds, so they are not changed here alone."""
+    p, base = path.lower(), path.lower().rsplit("/", 1)[-1]
+    if p.startswith((".github/workflows/", ".circleci/")) or base in (".gitlab-ci.yml", ".travis.yml", "jenkinsfile", "azure-pipelines.yml"):
+        return "ci"
+    if base.startswith("dockerfile") or "compose" in base and base.endswith((".yml", ".yaml")) or p.startswith(".devcontainer/"):
+        return "container"
+    if base in ("pyproject.toml", "setup.py", "setup.cfg", "package.json", "pipfile", "environment.yml", "pixi.toml", "cargo.toml", "go.mod", "gemfile") or base.startswith("requirements"):
+        return "deps"
+    if base.startswith("readme"):
+        return "readme"
+    if re.search(r"(^|/)tests?/", p) or base.startswith("test_") or base == "conftest.py":
+        return "tests"
+    if base.endswith((".md", ".rst", ".txt", ".mdx")):
+        return "docs"
+    if base.endswith((".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".rb", ".sh", ".sql")):
+        return "code"
+    return "config"
+
+
+def spellings(name: str, also: dict) -> set[str]:
+    """The ways a thing's name is written in a repo, as words in lower case: without a leading "the" or a
+    trailing "API", with and without its spaces, and the other names the judge's folder gives it."""
+    base = name[4:] if name.lower().startswith("the ") else name
+    out = {base, *also.get(name, [])}
+    if base.endswith(" API"):
+        out.add(base[:-4])
+    out |= {a.replace(" ", "") for a in out if " " in a}
+    return {words for a in out if (words := " ".join(TOKEN.findall(a.lower())))}
+
+
+def mentions(project: Path, names: set[str], files: set[str], also: dict) -> dict[str, list[dict]]:
+    """Every line of a project that names one of these things: the file, the line's number, the kind of file,
+    and the line with one line either side, which is what the judge reads. The home page is left out: it
+    is what the project says it uses, not evidence of it. So are lock files, large files and files that are not text."""
+    lookup: dict[str, set[str]] = {}
+    for name in names:
+        for spelling in spellings(name, also):
+            lookup.setdefault(spelling, set()).add(name)
+    longest = max((len(spelling.split()) for spelling in lookup), default=0)
+    found: dict[str, list[dict]] = {}
+    for rel in sorted(files):
+        path, parts = project / rel, rel.split("/")
+        if rel == POINTER or parts[-1].lower() in LOCKS or NOT_CODE & set(parts[:-1]) or not path.is_file() or path.stat().st_size > 300_000:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        if "\x00" in text[:1024]:
+            continue
+        lines, where = text.splitlines(), kind(rel)
+        for at, line in enumerate(lines):
+            words, hit = TOKEN.findall(line.lower()), set()
+            for a in range(len(words)):
+                for b in range(a + 1, min(a + longest, len(words)) + 1):
+                    hit |= lookup.get(" ".join(words[a:b]), set())
+            for name in hit:
+                around = " ".join(near.strip() for near in lines[max(0, at - 1) : at + 2])[:400]
+                found.setdefault(name, []).append({"file": rel, "line": at + 1, "kind": where, "text": f"{rel}: {around}"})
+    return found
+
+
+def pick(lines: list[dict], most: int) -> list[dict]:
+    """Up to `most` of a thing's lines, taking turns across the kinds of file, so one README cannot fill them all."""
+    by: dict[str, list[dict]] = {}
+    for line in lines:
+        by.setdefault(line["kind"], []).append(line)
+    out: list[dict] = []
+    while len(out) < most and any(by.values()):
+        for where in KINDS:
+            if by.get(where) and len(out) < most:
+                out.append(by[where].pop(0))
+    return out
+
+
+def judge() -> tuple[Path, dict, list[str]] | None:
+    """The judge on this machine: its folder, its settings and the names it knows. `miki install MAIN JUDGE`
+    notes the folder in ~/.config/miki/judge.json; MIKI_JUDGE names another one, or none when it is empty."""
+    where = os.environ.get("MIKI_JUDGE")
+    try:
+        if where is None:
+            where = json.loads((Path.home() / ".config" / "miki" / "judge.json").read_text(encoding="utf-8"))["bundle"]
+        if not where:
+            return None
+        return (Path(where), json.loads((Path(where) / "judge.json").read_text(encoding="utf-8")),
+                json.loads((Path(where) / "names.json").read_text(encoding="utf-8")))  # fmt: skip
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def scores(bundle: Path, settings: dict, asked: dict[str, list[str]]) -> dict[str, list[float]]:
+    """Have the judge read each thing's lines. For each line it gives how sure it is, from 0 to 1, that the
+    line shows the project using the thing. The judge is its own program, judge.py, run with the Python its
+    folder names: miki itself needs nothing installed."""
+    if not asked:
+        return {}
+    done = subprocess.run([settings["python"], str(KIT / "judge.py"), str(bundle)], input=json.dumps({"lines": asked}),
+                          capture_output=True, text=True, timeout=900)  # fmt: skip
+    if done.returncode or not done.stdout.strip():
+        raise ValueError(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "it printed nothing")
+    got = json.loads(done.stdout.strip().splitlines()[-1])["scores"]
+    if any(len(got.get(name, [])) != len(lines) for name, lines in asked.items()):
+        raise ValueError("it did not answer for every line")
+    return got
+
+
+def unlisted(project: Path, files: set[str]) -> tuple[list[str], str]:
+    """What a project's code may use that its home page does not list, as the judge reads it, strongest first
+    and with the two lines that show it most. A thing under `## Uses` or under `## Not used`, or named on a
+    line of either, is settled and is not judged. Also a thing under both headings, and one under `## Not used` with no reason. Returns
+    the findings, and why the judge did not run when it did not."""
+    home = project / POINTER
+    text = home.read_text(encoding="utf-8") if home.is_file() else ""
+    said, away = listed(text), listed(text, NOT_USED)
+    found = [f"{POINTER} has {name} under both `## Uses` and `## {NOT_USED}`" for name, _ in away
+             if same(name) in {same(n) for n, _ in said}]  # fmt: skip
+    found += [f"{POINTER} has {name} under `## {NOT_USED}` with no reason: say why it is named, and where" for name, why in away if not why]
+    installed = judge()
+    if installed is None:
+        return found, "No judge is installed here, so `## Uses` was not checked against the code."
+    bundle, settings, names = installed
+    also = settings.get("aliases", {})
+    try:  # the team's own names: what every project in the wiki says it uses
+        wiki = Path((Path.home() / ".miki").read_text(encoding="utf-8").strip())
+        names = [*names, *(name for page in sorted(wiki.glob(f"raw/*/{POINTER}")) for name in uses(page.read_text(encoding="utf-8")))]
+    except OSError:
+        pass
+    settled = [spelling for name, _ in [*said, *away, (project.name, "")] for spelling in spellings(name, also)]
+    settled += [" ".join(TOKEN.findall(f"{name} {rest}".lower())) for name, rest in [*said, *away]]  # named anywhere on a line of either list
+    seen = mentions(project, set(names), files, also)
+    asked = {name: pick(lines, settings.get("lines", 8)) for name, lines in seen.items()
+             if not any(f" {a} " in f" {b} " for a in spellings(name, also) for b in settled)}  # fmt: skip
+    try:
+        got = scores(bundle, settings, {name: [line["text"] for line in lines] for name, lines in asked.items()})
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as why:
+        return found, f"The judge in {bundle} did not run, so `## Uses` was not checked against the code: {why}"
+    rated = []
+    for name, lines in asked.items():
+        best = sorted(zip(got[name], range(len(lines))), key=lambda one: (-one[0], one[1]))[:2]  # its two most convincing lines
+        if sum(sure for sure, _ in best) / len(best) >= settings.get("cut", 0.5):
+            rated.append((-sum(sure for sure, _ in best) / len(best), name, [lines[at] for _, at in best]))
+    for _, name, proof in sorted(rated)[:SHOWN]:
+        found.append(f"{POINTER} does not list {name}, which the code may use: " + ", ".join(f"{line['file']}:{line['line']}" for line in proof))
+    if rated:
+        found.append((f"{len(rated) - SHOWN} more wait behind these. " if len(rated) > SHOWN else "")
+                     + f"Settle each one on {POINTER}: a line under `## Uses`, or a line under `## {NOT_USED}` that says "
+                       f"why it is named, and where.")  # fmt: skip
+    return found, ""
 
 
 def status_of(lines: list[str]) -> str:
@@ -741,7 +917,7 @@ def main(argv: list[str]) -> int:
         if not (where / "miki.json").is_file():
             print(f"{where} is not a wiki repo: it has no miki.json. miki init makes one.")
             return 2
-        install(where)
+        return install(where, Path(argv[2]).resolve() if len(argv) > 2 else None)
     elif argv[0] == "new":
         return new(where, Path(argv[2]).resolve(), argv[3] if len(argv) > 3 else "", " ".join(argv[4:]).strip())
     elif argv[0] == "add":
@@ -750,10 +926,17 @@ def main(argv: list[str]) -> int:
         if not (where / "docs").is_dir():
             print(f"{where.name} has no docs/ folder.")
             return 2
-        kept = git(where, "ls-files", "-co", "--exclude-standard", "-z", "--", "docs")  # not what git ignores: it may be private
-        found = [*misplaced(where), *index(where, None if kept.returncode else set(kept.stdout.split("\0")))]
+        kept = git(where, "ls-files", "-co", "--exclude-standard", "-z")  # not what git ignores: it may be private
+        files = None if kept.returncode else set(kept.stdout.split("\0")) - {""}
+        found = [*misplaced(where), *index(where, files)]
+        if files is None:  # not a git repo: every file, but for folders that hold no code of its own
+            files = {p.relative_to(where).as_posix() for p in where.rglob("*") if p.is_file() and not NOT_CODE & set(p.relative_to(where).parts)}
+        flags, skipped = unlisted(where, files)
+        found += flags
         print("\n".join(found) if found else f"{where.name}: every file in docs/ is on {POINTER}, every link leads somewhere, "
-                                              f"and nothing is out of place.")
+                                              f"and nothing is out of place." + ("" if skipped else " `## Uses` leaves out nothing the judge found."))
+        if skipped:
+            print(skipped, file=sys.stderr)
         return 1 if found else 0
     elif argv[0] == "sync":
         sync(where)

@@ -1,5 +1,6 @@
 """Fast tests: miki with a stand-in agent, on two tiny projects. No model is called. Run: make test"""
 
+import json
 import subprocess
 import sys
 import unittest
@@ -645,3 +646,111 @@ class Decisions(MikiTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Judge(MikiTest):
+    """`miki index` has the judge read the code, and prints what it may use that `## Uses` leaves out."""
+
+    SETTLE = "Settle each one on docs/wiki.md: a line under `## Uses`, or a line under `## Not used` that says why it is named, and where."
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.shop = self.area.root / "shop"
+        for name, text in {
+            "docs/wiki.md": "# shop\n\nSells feed.\n\n## Uses\n\n- Snowflake — the orders\n",
+            "docs/log.md": "# Log\n",
+            "docs/status.md": "# Status\n",
+            "README.md": "# shop\n\nWe moved off Heroku and do not use it.\n",
+            "load.py": "# Loads the orders into Snowflake.\n",
+            "app.py": "import slack_sdk\n\n\ndef alert(text):\n    slack_sdk.WebClient().chat_postMessage(channel='#feed', text=text)\n",
+        }.items():
+            (self.shop / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.shop / name).write_text(text, encoding="utf-8")
+        self.home = self.area.root / "home"
+        self.home.mkdir()
+        self.judge = self.area.root / "judge"
+        self.judge.mkdir()
+        self.names(["Heroku", "Slack", "Snowflake"])
+        (self.judge / "judge.json").write_text(f'{{"python": "{TESTS / "fake_judge.py"}", "cut": 0.6, "lines": 8}}', encoding="utf-8")
+
+    def names(self, names: list) -> None:
+        (self.judge / "names.json").write_text(json.dumps(names), encoding="utf-8")
+
+    def index(self, **env: str):
+        return self.area.miki("index", str(self.shop), **{"MIKI_JUDGE": str(self.judge), "HOME": str(self.home), **env})
+
+    def say(self, text: str) -> None:
+        with (self.shop / "docs" / "wiki.md").open("a", encoding="utf-8") as page:
+            page.write(text)
+
+    def test_a_thing_the_code_uses_and_the_list_leaves_out_is_printed_with_its_lines(self):
+        done = self.index()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [  # not Snowflake, which is listed, and not Heroku, which is only named
+            "docs/wiki.md does not list Slack, which the code may use: app.py:1, app.py:5", self.SETTLE])
+        self.assertEqual(done.stderr, "")
+
+    def test_a_line_under_uses_or_under_not_used_settles_it(self):
+        for line in ("- Slack — texts the barn alerts\n", "- Alerts (Slack, email) — for the barn\n", "\n## Not used\n\n- Slack — the alert in app.py was never switched on\n"):
+            home = (self.shop / "docs" / "wiki.md").read_text(encoding="utf-8")
+            self.say(line)
+            done = self.index()
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn("`## Uses` leaves out nothing the judge found.", done.stdout)
+            (self.shop / "docs" / "wiki.md").write_text(home, encoding="utf-8")
+
+    def test_not_used_needs_a_reason_and_a_thing_is_under_one_heading(self):
+        self.say("\n## Not used\n\n- Slack\n- Snowflake — only in a comment\n")
+        done = self.index()
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout.splitlines(), [
+            "docs/wiki.md has Snowflake under both `## Uses` and `## Not used`",
+            "docs/wiki.md has Slack under `## Not used` with no reason: say why it is named, and where"])  # fmt: skip
+
+    def test_the_strongest_five_are_printed_and_the_rest_are_counted(self):
+        tools = ["Airflow", "Datadog", "Kafka", "Redis", "Sentry", "Stripe", "Twilio"]
+        self.names(tools)
+        (self.shop / "app.py").write_text("".join(f"import {tool.lower()}\n" for tool in tools), encoding="utf-8")
+        done = self.index()
+        self.assertEqual(len(done.stdout.splitlines()), 6, done.stdout)
+        self.assertEqual(done.stdout.splitlines()[-1], "2 more wait behind these. " + self.SETTLE)
+
+    def test_what_other_projects_use_is_looked_for_too(self):
+        wiki = self.area.root / "team-wiki"
+        (wiki / "raw" / "barn" / "docs").mkdir(parents=True)
+        (wiki / "raw" / "barn" / "docs" / "wiki.md").write_text("# barn\n\n## Uses\n\n- Great GUI — holds its keys\n", encoding="utf-8")
+        (self.home / ".miki").write_text(f"{wiki}\n", encoding="utf-8")
+        (self.shop / "keys.sh").write_text("# Reads the token from the Great GUI store.\ngreat-gui secret get shop\n", encoding="utf-8")
+        self.say("- Slack — texts the barn alerts\n")
+        self.assertEqual(self.index().stdout.splitlines()[0], "docs/wiki.md does not list Great GUI, which the code may use: keys.sh:1")
+
+    def test_a_file_git_ignores_is_not_read(self):
+        self.area.git(self.shop, "init", "-q", "-b", "main")
+        (self.shop / ".gitignore").write_text("app.py\n", encoding="utf-8")
+        self.assertEqual(self.index().returncode, 0)
+
+    def test_without_a_judge_the_rest_of_the_report_still_runs(self):
+        (self.shop / "docs" / "log.md").unlink()
+        for env, said in (({"MIKI_JUDGE": ""}, "No judge is installed here"), ({"MIKI_JUDGE": str(self.area.root / "gone")}, "No judge is installed here")):
+            done = self.index(**env)
+            self.assertEqual(done.stdout.splitlines(), ["docs/log.md is missing: miki add starts it"])
+            self.assertIn(said, done.stderr)
+        (self.judge / "judge.json").write_text('{"python": "/usr/bin/false"}', encoding="utf-8")
+        done = self.index()
+        self.assertEqual(done.stdout.splitlines(), ["docs/log.md is missing: miki add starts it"])
+        self.assertIn("did not run, so `## Uses` was not checked against the code", done.stderr)
+
+    def test_install_tries_the_judge_and_notes_only_one_that_answers(self):
+        self.area.start()
+        note = self.home / ".config" / "miki" / "judge.json"
+        (self.home / ".claude" / "skills").mkdir(parents=True)
+        done = self.area.miki("install", str(self.main), str(self.area.root / "gone"), HOME=str(self.home))
+        self.assertEqual(done.returncode, 1)
+        self.assertFalse(note.exists())
+        done = self.area.miki("install", str(self.main), str(self.judge), HOME=str(self.home))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(json.loads(note.read_text(encoding="utf-8")), {"bundle": str(self.judge.resolve())})
+        env = {name: value for name, value in self.area.env.items() if name != "MIKI_JUDGE"}  # the noted judge is the one used
+        done = subprocess.run([sys.executable, str(TESTS.parent / "miki"), "index", str(self.shop)], capture_output=True, text=True,
+                              env={**env, "HOME": str(self.home)})  # fmt: skip
+        self.assertEqual(done.stdout.splitlines()[0], "docs/wiki.md does not list Slack, which the code may use: app.py:1, app.py:5")

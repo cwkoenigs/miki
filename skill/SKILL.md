@@ -1,6 +1,6 @@
 ---
 name: miki
-description: "Create, connect, reorganize and keep up a project with miki, the one tool for a repo's docs and the team wiki. Use when the user wants to start a new repo or project, set a project up, connect a repo to the wiki, clean up or reorganize a repo's docs, asks what is next, where things were left off or what is open, wants a handoff, or wants the wiki updated. Triggers: miki, new repo, new project, start a project, set up this repo, connect to the wiki, reorganize the docs, tidy this repo, clean up the docs, what's next, where did we leave off, what is open, anything left, hand this off, update the wiki, ingest."
+description: "Create, connect, reorganize and keep up a project with miki, the one tool for a repo's docs and the team wiki. Use when the user wants to start a new repo or project, set a project up, connect a repo to the wiki, clean up or reorganize a repo's docs, asks what is next, where things were left off or what is open, wants a handoff, wants a repo checked before a push, or wants the wiki updated. Triggers: miki, check before I push, check the uses list, new repo, new project, start a project, set up this repo, connect to the wiki, reorganize the docs, tidy this repo, clean up the docs, what's next, where did we leave off, what is open, anything left, hand this off, update the wiki, ingest."
 user-invocable: true
 ---
 
@@ -28,6 +28,7 @@ Follow it.
 | An existing repo set up or connected to the wiki | Connect |
 | A repo's docs cleaned up, reorganized, or brought into the layout | Reorganize |
 | What is next, where things were left off, what is open, a handoff | Status |
+| The repo checked before a push, or its Uses list checked against the code | Check |
 | The wiki brought up to date | Update the wiki |
 
 ## New
@@ -103,6 +104,30 @@ down, and then answer the user from the file, what waits on them first. For a ha
 same and write nothing else.
 
 If the repo has no `docs/status.md`, it is not connected: run Connect first.
+
+## Check
+
+Run it before a push, and whenever the user asks whether the repo's docs are in step with its code.
+
+1. Run `miki index .` It takes a few seconds and starts no agent. It brings the list of pages up to
+   date and prints what is out of place, each link that leads nowhere, and each thing the code may
+   use that `## Uses` on `docs/wiki.md` leaves out. That last part is read by miki's judge, a small
+   trained model: it prints the five it is most sure of, each with the two lines that show it.
+2. For what is out of place or a dead link, go to Reorganize.
+3. **Settle each thing the judge printed.** Open the lines it gives and read them. The judge is
+   often wrong, so decide from the lines and the code around them, not from the flag.
+   - The project depends on it: add a line under `## Uses`, `- Name — what for`.
+   - It is only named, or it is part of something already listed, or it is another thing with the
+     same word: add a line under `## Not used`, `- Name — why it is named, and where`. Start the
+     heading below `## Uses` when the page has none.
+   - You cannot tell: ask the user, with the lines.
+   A settled thing is not printed again. Both lists are what the judge learns from next, so write
+   what is true, never a line only to quiet the check.
+4. Run `miki index .` again: more may wait behind the first five. Repeat until it prints none.
+5. Commit `docs/wiki.md` with the work, the way this repo takes a change to its docs, then push.
+
+When it says no judge is installed, the rest of the check still ran. Tell the user: the judge is
+set up with `miki install WIKI <the judge's folder>`.
 
 ## Update the wiki
 

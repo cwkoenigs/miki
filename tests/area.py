@@ -20,7 +20,7 @@ class Area:
         self.root = Path(self.folder.name)
         self.main = self.root / "wiki"
         self.calls_file = self.root / "calls.txt"
-        self.env = {**os.environ, "MIKI_AGENT": agent, "MIKI_TEST_CALLS": str(self.calls_file)}
+        self.env = {**os.environ, "MIKI_AGENT": agent, "MIKI_TEST_CALLS": str(self.calls_file), "MIKI_JUDGE": ""}  # no judge, unless a test names one
         self.env.pop("FAKE_MISTAKE", None)
         for fixture in sorted((TESTS / "fixtures").iterdir()):
             project = self.root / fixture.name
