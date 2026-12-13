@@ -4,7 +4,7 @@ One wiki for all your projects, curated from the `docs/` folder each project alr
 
 ```text
 miki-kit/
-├── miki              the command: init, add, sync, check, ingest
+├── miki              the command: init, add, index, sync, check, ingest
 ├── rules.md          the ingest rules, copied into the wiki as its AGENTS.md
 ├── adr-template.md   the one way to write a decision, which miki reads
 ├── known-misses.md   mistakes the challenge caught, and the rule that fixed each
@@ -26,8 +26,9 @@ my-project/docs/   →   wiki/raw/my-project/   →   wiki/wiki/   →   every p
 ```
 
 - A project keeps its knowledge where it already does: decisions in `docs/adr/`, findings in `docs/notes/`. miki adds one block to its `AGENTS.md`, nothing else. The project stays standalone. The block asks the project's agent to keep a pointer, `docs/wiki.md`: what the project is, the platforms, services and repos it uses, and its key docs. The ingest reads it first. The block also asks for a change log, `docs/log.md`: one dated line for each change to what the project uses, runs on or decides.
+- A project's `docs/` is a wiki of its own, and `docs/wiki.md` is its home page. `miki index` writes the list of pages on it with no agent: every file in `docs/` as a link under its folder, whatever the folders are called, and each decision with its status. What the project's agent wrote above the list is kept. It also prints each link in `docs/` that leads nowhere.
 - `miki ingest` copies each project's committed `docs/`, and its other `.md` and `.rst` files such as the README (not those in hidden folders such as `.agents/`), into the wiki's `raw/`. Then it makes one agent call to curate what changed into `wiki/`.
-- Decisions are ADRs, one file each in `docs/adr/`, written as in `adr-template.md`: a title, `## Status` with proposed, accepted, superseded or rejected, and `Supersedes: ADR-003` (or `oinkr/ADR-003`) when one replaces another. The replacement declares it, so a decision can replace one from another project. Ids are scoped by project: `oinkr/ADR-003`. Decisions for every project live in a project of their own, added as `team`; its ADRs may say `Not: pixi`. After each ingest, miki writes `wiki/decisions.md` from the ADRs alone, with no agent: each decision, its status and what replaced it.
+- Decisions are ADRs, one file each in `docs/adr/`, written as in `adr-template.md`: a title, `## Status` with proposed, accepted, superseded or rejected, and `Supersedes: ADR-003` (or `oinkr/ADR-003`) when one replaces another. A status written inline, as in `**Status:** Accepted`, is read too; Draft counts as proposed; and a file numbered 000 is a template, not a decision. The replacement declares it, so a decision can replace one from another project. Ids are scoped by project: `oinkr/ADR-003`. Decisions for every project live in a project of their own, added as `team`; its ADRs may say `Not: pixi`. After each ingest, miki writes `wiki/decisions.md` from the ADRs alone, with no agent: each decision, its status and what replaced it.
 - A document that belongs to no project, such as a news article, goes into `raw/docs/`, and the same ingest reads it.
 - After the agent call, `miki ingest` checks its own work with no agent: every name in code font and every word with a digit in it, such as an id or a date, that a page states has to be in the source the page names. It also checks that a thing two or more pointers list under `## Uses` has a topic page that cites each of those projects, that every file in a project's `docs/notes/` is cited by some page, and that a page citing a replaced decision also cites the one that replaced it. It checks the ADRs too: one with no status it can read, two with one number, a `Supersedes:` naming no ADR or going round in a circle, a replaced decision still marked accepted, and a project that uses what a `team` decision rules out. Those are for the project to fix, so they are logged, and no agent is called for them. When a page is wrong, cites a file that is gone, a used thing has no page, or a note is cited nowhere, one more agent call repairs it. `miki check` prints the findings.
 - `findings.jsonl` logs one line for each wrong page, with whether the repair fixed it, and one line for each ingest naming the files with something the agent left out, which costs no call, and one line for each ADR finding a project has to fix. The log is the evidence for deciding later whether miki should learn from its fixes.
@@ -37,6 +38,7 @@ my-project/docs/   →   wiki/raw/my-project/   →   wiki/wiki/   →   every p
 ```bash
 ./miki init ../my-wiki                    # make the wiki repo
 ./miki add ../my-wiki ../my-project       # the wiki reads the project, and the project reads the wiki
+./miki index ../my-project                # list every file in its docs/ on its home page, docs/wiki.md
 ./miki ingest ../my-wiki                  # curate what changed, then commit
 ```
 
@@ -49,6 +51,6 @@ make test   # about 10 seconds, no model called
 make e2e    # about a minute, a few calls to Haiku
 ```
 
-- **`make test`** runs miki on the two projects in `tests/fixtures/`, copied into a temporary folder, with a stand-in agent set through `MIKI_AGENT`. It checks that sync copies only committed docs and prose, that one ingest makes one call, that running again changes nothing and starts no agent, that a wrong page is repaired and logged, that a used thing with no page is found and repaired, that a note no page cites is found and repaired, that what the agent left out is logged without a call, and that decisions are read as declared: the decisions page, a page citing a replaced decision, each broken ADR found once, and a `team` decision ruling out what a project uses.
+- **`make test`** runs miki on the two projects in `tests/fixtures/`, copied into a temporary folder, with a stand-in agent set through `MIKI_AGENT`. It checks that sync copies only committed docs and prose, that one ingest makes one call, that running again changes nothing and starts no agent, that a wrong page is repaired and logged, that a used thing with no page is found and repaired, that a note no page cites is found and repaired, that what the agent left out is logged without a call, and that decisions are read as declared: the decisions page, a page citing a replaced decision, each broken ADR found once, and a `team` decision ruling out what a project uses. It also runs `miki index` on a project shaped like a real one, with folders miki has no name for, a decision template numbered 000 and status written inline as `**Status:** Accepted`: every file is listed, a new file joins the list, a broken link is printed, and the wiki reads those statuses.
 - **`make e2e`** runs the same projects with Claude Code on Haiku: ingest, run again, change a fact. It needs `claude` signed in, and runs only when asked.
 - **Comparing miki-kit with other wiki kits** is the job of `../wiki-challenge`, a neutral test that runs every kit on the same sample projects.

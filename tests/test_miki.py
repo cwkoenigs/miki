@@ -176,6 +176,73 @@ class CheckAndLog(MikiTest):
         self.assertNotIn("uses the OpenAI API", found)
 
 
+class Index(MikiTest):
+    """A project's docs/ as a wiki, on a repo shaped like a real one: folders miki has no name for,
+    a decision template, and status written inline."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.fleet = self.area.root / "fleet"
+        for name, text in {
+            "wiki.md": "# fleet\n\nRuns the compute servers.\n\n## Uses\n\n- GitLab \u2014 runs the jobs\n",
+            "runners.md": "# Runners\n\nSee [the first handoff](handoffs/2026-11-15-from-the-old-tool.md) and `[not a link](gone.md)`.\n",
+            "adr/000-template.md": "# ADR-NNN: Title\n\n**Status:** Proposed | Accepted\n",
+            "adr/002-one-inventory.md": "# ADR-002: One inventory\n\n**Status:** Accepted **Date:** 2026-09-14\n",
+            "adr/008-merge the tools.md": "# ADR-008: Merge the tools\n\n**Status:** Draft / proposed; not accepted or deployed.\n",
+            "handoffs/2026-11-15-from-the-old-tool.md": "# Handoff: from the old tool\n",
+            "evaluations/run-1/results.csv": "id,passed\n1,yes\n",
+            "reference/deploy.sh.ref": "#!/usr/bin/env bash\n",
+        }.items():
+            (self.fleet / "docs" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.fleet / "docs" / name).write_text(text, encoding="utf-8")
+        self.home = self.fleet / "docs" / "wiki.md"
+
+    def test_every_file_in_docs_is_a_link_on_the_home_page(self):
+        done = self.area.miki("index", str(self.fleet))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        home = self.home.read_text(encoding="utf-8")
+        self.assertTrue(home.startswith("# fleet\n\nRuns the compute servers.\n\n## Uses\n\n- GitLab \u2014 runs the jobs\n\n<!-- miki:pages:start -->"))
+        for line in ("- [Runners](runners.md)",
+                     "### adr\n\n- [ADR-NNN: Title](adr/000-template.md)\n",  # a template has no status
+                     "- [ADR-002: One inventory](adr/002-one-inventory.md) \u2014 accepted",
+                     "- [ADR-008: Merge the tools](adr/008-merge%20the%20tools.md) \u2014 proposed",
+                     "### evaluations/run-1\n\n- [results.csv](evaluations/run-1/results.csv)",
+                     "### handoffs\n\n- [Handoff: from the old tool](handoffs/2026-11-15-from-the-old-tool.md)",
+                     "### reference\n\n- [deploy.sh.ref](reference/deploy.sh.ref)"):
+            self.assertIn(line, home)
+        self.assertNotIn("(wiki.md)", home)
+        self.assertEqual(self.area.miki("index", str(self.fleet)).returncode, 0)  # again: nothing changes
+        self.assertEqual(self.home.read_text(encoding="utf-8"), home)
+
+    def test_a_new_file_joins_the_list_and_what_the_agent_wrote_stays(self):
+        self.area.miki("index", str(self.fleet))
+        self.home.write_text(self.home.read_text(encoding="utf-8").replace("runs the jobs", "runs every job"), encoding="utf-8")
+        (self.fleet / "docs" / "journal").mkdir()
+        (self.fleet / "docs" / "journal" / "day-1.md").write_text("# Day 1\n", encoding="utf-8")
+        self.area.miki("index", str(self.fleet))
+        home = self.home.read_text(encoding="utf-8")
+        self.assertIn("runs every job", home)
+        self.assertIn("### journal\n\n- [Day 1](journal/day-1.md)", home)
+        self.assertEqual(home.count("<!-- miki:pages:start -->"), 1)
+
+    def test_a_link_that_leads_nowhere_is_printed(self):
+        (self.fleet / "docs" / "runners.md").write_text("# Runners\n\nSee [the plan](plans/gone.md#part-2) and [the site](https://example.com).\n", encoding="utf-8")
+        done = self.area.miki("index", str(self.fleet))
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout.strip(), "docs/runners.md links to plans/gone.md#part-2, which is not there")
+
+    def test_the_wiki_reads_a_status_written_inline_and_skips_the_template(self):
+        self.area.git(self.fleet, "init", "-q", "-b", "main")
+        self.area.commit(self.fleet, "Start")
+        self.area.start()
+        self.ingest()
+        page = (self.main / "wiki" / "decisions.md").read_text(encoding="utf-8")
+        self.assertIn("| fleet/ADR-002 | ADR-002: One inventory | accepted |", page)
+        self.assertIn("| fleet/ADR-008 | ADR-008: Merge the tools | proposed |", page)
+        self.assertNotIn("ADR-000", page)
+        self.assertNotIn("has no status miki can read", self.area.miki("check", str(self.main)).stdout)
+
+
 class Decisions(MikiTest):
     OLD = "raw/alpha/docs/adr/0001-read-orders-through-a-view.md"
 
