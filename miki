@@ -20,7 +20,7 @@
     miki check MAIN           compare the wiki with its sources, and print what does not match. No agent
     miki ingest MAIN          sync, one agent call if anything changed, check, one more call to
                               repair any page that is wrong, write the decisions page, log each
-                              finding, then commit
+                              finding, then commit, and push when the wiki repo has a remote
 
 A project gets one block in its AGENTS.md, two lines in its CLAUDE.md that lead to the block and to
 its status page, its home page, docs/wiki.md, and its status page, docs/status.md: what is open
@@ -672,6 +672,16 @@ def about(finding: str) -> str:
     return finding.split(" which ")[0] if " cites " in finding or " uses " in finding or " is a note, " in finding or " has no link to " in finding else " ".join(finding.split()[:2])
 
 
+def publish(main: Path) -> None:
+    """Send the wiki's commits to its remote, when its branch has one, so the copy people read there is
+    never behind. A push that fails is said and does not fail the ingest: the commits are kept."""
+    if not shared(main) or git(main, "rev-list", "--count", "@{upstream}..HEAD").stdout.strip() in ("", "0"):
+        return
+    done = git(main, "push", "-q")
+    print(f"{main.name}: pushed to its remote." if not done.returncode else
+          f"{main.name}: the push to its remote did not go through, so its commits wait here: {done.stderr.strip().splitlines()[-1] if done.stderr.strip() else 'no reason given'}")
+
+
 def ingest(main: Path) -> int:
     rules = put(main / "AGENTS.md", (KIT / "rules.md").read_text(encoding="utf-8"))
     waiting = sync(main)
@@ -684,6 +694,7 @@ def ingest(main: Path) -> int:
     if not waiting and found == settled:
         commit(main, "Update what is open", OPEN)  # work in a project came after its status page
         print("Nothing to ingest, so no agent was started.")
+        publish(main)
         return 0
     reading = [f for f in waiting if not IS_STATUS.match(f)]  # a status page is copied by miki: no agent reads it
     said = "Its rules changed, so bring every page in line with them. Read again: " if rules else "Changed since the last ingest: "
@@ -714,6 +725,7 @@ def ingest(main: Path) -> int:
     names = sorted({f.split("/")[1] for f in waiting})
     commit(main, "Ingest " + ", ".join(names) if names else "Repair the wiki",
            "miki.json", "raw", "wiki", *([LOG] if (main / LOG).is_file() else []))  # fmt: skip
+    publish(main)
     return 0
 
 

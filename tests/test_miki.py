@@ -302,6 +302,22 @@ class Ingest(MikiTest):
         self.assertEqual(len(self.area.calls()), 1)
         self.assertEqual(self.area.state(), before)
 
+    def test_a_wiki_with_a_remote_is_pushed_after_each_ingest(self):
+        self.area.start()
+        self.area.git(self.area.root, "init", "-q", "--bare", "wiki-remote.git")
+        self.area.git(self.main, "remote", "add", "origin", str(self.area.root / "wiki-remote.git"))
+        self.area.git(self.main, "push", "-q", "-u", "origin", "main")
+        there = lambda: self.area.git(self.area.root / "wiki-remote.git", "rev-parse", "main").strip()
+        self.assertIn("wiki: pushed to its remote.", self.ingest().stdout)
+        self.assertEqual(there(), self.area.head(self.main))
+        self.assertNotIn("pushed", self.ingest().stdout)  # nothing new: nothing sent
+        self.area.git(self.main, "remote", "set-url", "origin", str(self.area.root / "gone.git"))
+        (self.alpha / "docs" / "notes" / "more.md").write_text("M-5 is one more fact.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "One more note")
+        done = self.ingest()  # the remote cannot be reached: the ingest still finishes and keeps its commit
+        self.assertIn("the push to its remote did not go through, so its commits wait here", done.stdout)
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain"), "")
+
     def test_a_changed_fact_is_sent_alone_and_replaced(self):
         self.area.start()
         self.ingest()
