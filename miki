@@ -30,8 +30,9 @@
                               finding, then commit, and push when the wiki repo has a remote
 
 A project gets one block in its AGENTS.md, two lines in its CLAUDE.md that lead to the block and to
-its status page, its home page, docs/wiki.md, and its status page, docs/status.md: what is open
-right now. Nothing else. wiki/status.md shows what is open in every project. Every command can be
+its status page, its home page, docs/wiki.md, its status page, docs/status.md: what is open
+right now, its log, docs/log.md, and the template for a decision, docs/adr/000-template.md, when it
+has none of its own. Nothing else. wiki/status.md shows what is open in every project. Every command can be
 run again: when nothing changed, it changes nothing and starts no agent.
 """
 
@@ -58,6 +59,7 @@ AGENT_FILES = ("AGENTS.md", "CLAUDE.md")  # instructions for a project's agent, 
 LOG = "findings.jsonl"  # each wrong page and whether the repair fixed it, and each ingest's left-out files
 POINTER = "docs/wiki.md"  # a project's home page: what it is and uses, kept by its own agent, then every page in docs/
 STATUS = "docs/status.md"  # what is open in a project right now, kept by its own agent and read at the start of each session
+TEMPLATE = "docs/adr/000-template.md"  # how a decision is written, copied from the kit: numbered 000, so it is not read as one
 IS_STATUS = re.compile(r"raw/[^/]+/docs/status\.md$", re.IGNORECASE)  # a project's status page, as raw/ holds it
 OLD_HOMES = ("decisions", "decision", "decision-log", "decision-logs", "adrs")  # folders in docs/ that hold decisions outside docs/adr/
 PLAIN = "plain"  # the type of new project that needs no template
@@ -303,6 +305,9 @@ def add(main: Path, project: Path, by_pull_request: bool = False) -> None:
     if not (project / "docs" / "log.md").is_file():
         put(project / "docs" / "log.md", "# Log\n")
         commit(project, "Start the log", "docs/log.md")
+    if not any(re.match(r"0+\D", p.name) or "template" in p.name.lower() for p in (project / "docs" / "adr").glob("*")):
+        put(project / TEMPLATE, (KIT / "adr-template.md").read_text(encoding="utf-8"))  # a project's own template is left alone
+        commit(project, "Add the template for a decision", TEMPLATE)
     keep_home(project)
     describe(project)
 

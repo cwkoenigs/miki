@@ -77,6 +77,7 @@ miki
 │   ├── stop                         by pull request, on a branch its remote has
 │   ├── put, commit                  the block in AGENTS.md, two lines in CLAUDE.md
 │   ├── put, commit                  docs/status.md, then docs/log.md, when missing
+│   ├── put, commit                  docs/adr/000-template.md, when the project has no template
 │   ├── keep_home                    the home page, as under sync
 │   └── describe                     asked once, and only of a page with no ## Uses
 │       ├── agent                    writes what the project is and what it uses
@@ -187,7 +188,7 @@ my-project/
     ├── status.md        what is open right now
     ├── log.md           one line for each change to what it uses or decides
     ├── notes/           one file for each fact the code does not show
-    └── adr/             one file for each decision, with its status
+    └── adr/             one file for each decision, with its status; 000-template.md shows how
 ```
 
 **One machine** (set up by `miki install`)

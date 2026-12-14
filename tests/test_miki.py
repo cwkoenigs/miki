@@ -84,8 +84,8 @@ class New(MikiTest):
         done = self.area.miki("new", str(self.main), str(self.made), "tool", 'Weekly "feed" use', "per barn", MIKI_TEST_DESCRIBED=str(described))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         files = set(self.area.git(self.made, "ls-files").split())
-        self.assertEqual(files, {".gitignore", "AGENTS.md", "CLAUDE.md", "README.md", "docs/log.md", "docs/status.md", "docs/wiki.md",
-                                 "pyproject.toml", "src/feed_model/__init__.py", "tests/test_it.py"})  # fmt: skip
+        self.assertEqual(files, {".gitignore", "AGENTS.md", "CLAUDE.md", "README.md", "docs/adr/000-template.md", "docs/log.md",
+                                 "docs/status.md", "docs/wiki.md", "pyproject.toml", "src/feed_model/__init__.py", "tests/test_it.py"})  # fmt: skip
         self.assertEqual((self.made / "pyproject.toml").read_text(encoding="utf-8"),
                          '[project]\nname = "feed-model"\ndescription = "Weekly \\"feed\\" use per barn"\n')  # fmt: skip
         self.assertEqual((self.made / "tests" / "test_it.py").read_text(encoding="utf-8"), "from feed_model import __doc__\n")
@@ -104,8 +104,21 @@ class New(MikiTest):
         done = self.area.miki("new", str(self.main), str(self.made), "plain", "Notes on feed")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(set(self.area.git(self.made, "ls-files").split()),
-                         {"AGENTS.md", "CLAUDE.md", "README.md", "docs/log.md", "docs/status.md", "docs/wiki.md"})
+                         {"AGENTS.md", "CLAUDE.md", "README.md", "docs/adr/000-template.md", "docs/log.md", "docs/status.md",
+                          "docs/wiki.md"})  # fmt: skip
         self.assertEqual((self.made / "README.md").read_text(encoding="utf-8"), "# feed-model\n\nNotes on feed\n")
+        template = (self.made / "docs" / "adr" / "000-template.md").read_text(encoding="utf-8")
+        self.assertEqual(template, (TESTS.parent / "adr-template.md").read_text(encoding="utf-8"))  # how a decision is written
+        self.assertIn("- [NNN. A short name for the decision](adr/000-template.md)\n", (self.made / "docs" / "wiki.md").read_text(encoding="utf-8"))
+
+    def test_a_template_the_project_has_is_left_alone(self):
+        self.area.miki("new", str(self.main), str(self.made), "plain")
+        self.area.git(self.made, "mv", "docs/adr/000-template.md", "docs/adr/TEMPLATE.md")
+        (self.made / "docs" / "adr" / "TEMPLATE.md").write_text("# Ours\n", encoding="utf-8")
+        self.area.git(self.made, "commit", "-qam", "Our own template")
+        self.assertEqual(self.area.miki("add", str(self.main), str(self.made)).returncode, 0)
+        self.assertEqual(sorted(p.name for p in (self.made / "docs" / "adr").iterdir()), ["TEMPLATE.md"])
+        self.assertEqual((self.made / "docs" / "adr" / "TEMPLATE.md").read_text(encoding="utf-8"), "# Ours\n")
 
     def test_an_unknown_type_or_a_folder_that_is_there_changes_nothing(self):
         done = self.area.miki("new", str(self.main), str(self.made), "website")
@@ -245,7 +258,7 @@ class Sync(MikiTest):
         self.area.miki("sync", str(self.main))
         raw = self.main / "raw" / "alpha"
         copied = sorted(p.relative_to(raw).as_posix() for p in raw.rglob("*") if p.is_file())
-        self.assertEqual(copied, ["CHANGELOG.md", "README.md", "docs/adr/0001-read-orders-through-a-view.md",
+        self.assertEqual(copied, ["CHANGELOG.md", "README.md", "docs/adr/000-template.md", "docs/adr/0001-read-orders-through-a-view.md",
                                   "docs/log.md", "docs/notes/orders.md", "docs/status.md", "docs/wiki.md"])  # fmt: skip
         home = (raw / "docs" / "wiki.md").read_text(encoding="utf-8")  # the home page miki keeps in the project
         self.assertIn("### notes\n\n- [", home)
