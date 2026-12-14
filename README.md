@@ -9,6 +9,8 @@ miki-kit/
 ├── judge.py          runs the trained judge that checks a project's Uses list; needs torch, and miki does not
 ├── rules.md          the ingest rules, copied into the wiki as its AGENTS.md
 ├── adr-template.md   the one way to write a decision, which miki reads
+├── tools.md          the starter list of everyday tools no project is asked about; `miki init` copies it into the wiki
+├── DESIGN.md         what miki believes, how each command runs and where everything lives, as three trees
 ├── known-misses.md   mistakes the challenge caught, and the rule that fixed each
 ├── Makefile          make test, make e2e
 └── tests/
