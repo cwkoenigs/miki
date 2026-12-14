@@ -14,6 +14,7 @@ miki-kit/
 ├── tools.md          the starter list of everyday tools no project is asked about; `miki init` copies it into the wiki
 ├── DESIGN.md         what miki believes, how each command runs and where everything lives, as three trees
 ├── known-misses.md   mistakes the challenge caught, and the rule that fixed each
+├── docs/notes/       ideas that are not built: a judge that runs in Snowflake
 ├── Makefile          make test, make e2e
 └── tests/
     ├── test_miki.py      fast tests with a stand-in agent
