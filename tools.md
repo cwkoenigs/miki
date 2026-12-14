@@ -11,6 +11,7 @@ written goes on the same line.
 
 - git
 - make
+- just
 - Python — also Python 3
 - pip — also pipx
 - uv
