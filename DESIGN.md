@@ -75,7 +75,7 @@ miki
 ├── add MAIN PROJECT                 connect a repo that exists
 │   ├── put, commit                  the project's name in miki.json
 │   ├── stop                         by pull request, on a branch its remote has
-│   ├── put, commit                  the block in AGENTS.md, two lines in CLAUDE.md
+│   ├── put, commit                  the block in AGENTS.md, from project.md, two lines in CLAUDE.md
 │   ├── put, commit                  docs/status.md, then docs/log.md, when missing
 │   ├── put, commit                  docs/adr/000-template.md, when the project has no template
 │   ├── keep_home                    the home page, as under sync

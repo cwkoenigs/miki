@@ -8,6 +8,7 @@ miki-kit/
 ├── skill/SKILL.md    miki's skill: tells an agent which command to run for what it was asked
 ├── judge.py          runs the trained judge that checks a project's Uses list; needs torch, and miki does not
 ├── rules.md          the ingest rules, copied into the wiki as its AGENTS.md
+├── project.md        the rules a project's agent follows; `miki add` writes them into the project's AGENTS.md
 ├── settle.md         the rules for settling what the judge flagged, given to a project's agent by `miki settle`
 ├── adr-template.md   the one way to write a decision, which miki reads; `miki add` copies it into a project as `docs/adr/000-template.md`
 ├── tools.md          the starter list of everyday tools no project is asked about; `miki init` copies it into the wiki

@@ -46,6 +46,8 @@ class SetUp(MikiTest):
         text = (self.alpha / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("Run the tests with `make test`.", text)
         self.assertEqual(text.count("<!-- miki:start -->"), 1)
+        rules = (TESTS.parent / "project.md").read_text(encoding="utf-8").replace("{{wiki}}", "../wiki/wiki/index.md")
+        self.assertIn(f"<!-- miki:start -->\n{rules}<!-- miki:end -->\n", text)  # the block is the kit's project.md
 
 
 class Install(MikiTest):
