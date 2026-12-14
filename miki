@@ -637,6 +637,13 @@ def spellings(name: str, also: dict) -> set[str]:
     return {words for a in out if (words := " ".join(TOKEN.findall(a.lower())))}
 
 
+def loose(words: str) -> str:
+    """Words as they are compared when a thing is settled: a hyphen counts as a space and a leading "the"
+    is dropped, so a line for the-great-gui settles Great GUI, which another project calls it."""
+    words = " ".join(words.replace("-", " ").split())
+    return words[4:] if words.startswith("the ") else words
+
+
 def mentions(project: Path, names: set[str], files: set[str], also: dict) -> dict[str, list[dict]]:
     """Every line of a project that names one of these things: the file, the line's number, the kind of file,
     and the line with one line either side, which is what the judge reads. The home page is left out: it
@@ -713,7 +720,8 @@ def scores(bundle: Path, settings: dict, asked: dict[str, list[str]]) -> dict[st
 def unlisted(project: Path, files: set[str]) -> tuple[list[str], str]:
     """What a project's code may use that its home page does not list, as the judge reads it, strongest first
     and with the two lines that show it most. A thing under `## Uses` or under `## Not used`, or named on a
-    line of either, is settled and is not judged. Also a thing under both headings, and one under `## Not used` with no reason. Returns
+    line of either, is settled and is not judged; so is one written there another way (hyphens for spaces, a
+    leading "the") and the command line of one ("X CLI" when X is there). Also a thing under both headings, and one under `## Not used` with no reason. Returns
     the findings, and why the judge did not run when it did not."""
     home = project / POINTER
     text = home.read_text(encoding="utf-8") if home.is_file() else ""
@@ -733,9 +741,16 @@ def unlisted(project: Path, files: set[str]) -> tuple[list[str], str]:
         pass
     settled = [spelling for name, _ in [*said, *away, (project.name, "")] for spelling in spellings(name, also)]
     settled += [" ".join(TOKEN.findall(f"{name} {rest}".lower())) for name, rest in [*said, *away]]  # named anywhere on a line of either list
+    settled = [f" {loose(words)} " for words in settled]
+
+    def is_settled(name: str) -> bool:
+        """Under any of its spellings, and as the command line of a settled thing: Cortex Code settles Cortex Code CLI."""
+        ways = {loose(way) for way in spellings(name, also)}
+        ways |= {way[:-4] for way in ways if way.endswith(" cli")}
+        return any(f" {way} " in line for way in ways for line in settled)
+
     seen = mentions(project, set(names), files, also)
-    asked = {name: pick(lines, settings.get("lines", 8)) for name, lines in seen.items()
-             if not any(f" {a} " in f" {b} " for a in spellings(name, also) for b in settled)}  # fmt: skip
+    asked = {name: pick(lines, settings.get("lines", 8)) for name, lines in seen.items() if not is_settled(name)}
     try:
         got = scores(bundle, settings, {name: [line["text"] for line in lines] for name, lines in asked.items()})
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as why:

@@ -724,6 +724,20 @@ class Judge(MikiTest):
         self.say("- Slack — texts the barn alerts\n")
         self.assertEqual(self.index().stdout.splitlines()[0], "docs/wiki.md does not list Great GUI, which the code may use: keys.sh:1")
 
+    def test_a_thing_settled_under_another_spelling_is_settled(self):
+        wiki = self.area.root / "team-wiki"
+        (wiki / "raw" / "barn" / "docs").mkdir(parents=True)
+        (wiki / "raw" / "barn" / "docs" / "wiki.md").write_text(
+            "# barn\n\n## Uses\n\n- Great GUI — holds its keys\n- Slack CLI — posts from a script\n", encoding="utf-8")
+        (self.home / ".miki").write_text(f"{wiki}\n", encoding="utf-8")
+        (self.shop / "keys.sh").write_text("# Reads the token from the Great GUI store.\n# Posts with the Slack CLI.\n", encoding="utf-8")
+        self.say("- Slack — texts the barn alerts\n")  # a thing's line settles its command line too
+        home = (self.shop / "docs" / "wiki.md").read_text(encoding="utf-8")
+        self.assertEqual(self.index().stdout.splitlines(), ["docs/wiki.md does not list Great GUI, which the code may use: keys.sh:1", self.SETTLE])
+        (self.shop / "docs" / "wiki.md").write_text(home + "- the-great-gui — holds the keys\n", encoding="utf-8")  # hyphens for spaces, and a leading "the"
+        done = self.index()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     def test_a_file_git_ignores_is_not_read(self):
         self.area.git(self.shop, "init", "-q", "-b", "main")
         (self.shop / ".gitignore").write_text("app.py\n", encoding="utf-8")

@@ -126,7 +126,8 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
    - It is used, but is not a platform, a service or a repo, such as git or a library in one
      test: put it under `## Not used` and say exactly that in the reason.
    - You cannot tell: ask the user, with the lines.
-   A settled thing is not printed again. Both lists are what the judge learns from next, so write
+   A settled thing is not printed again, under another spelling either: hyphens for spaces, a
+   leading "the", or "X CLI" when X is settled. Both lists are what the judge learns from next, so write
    what is true, never a line only to quiet the check.
 4. Run `miki index .` again: more may wait behind the first five. Repeat until it prints none.
 5. Commit `docs/wiki.md` with the work, the way this repo takes a change to its docs, then push.
