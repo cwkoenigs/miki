@@ -15,7 +15,8 @@
                               request: miki commits there only on a branch its remote does not have
     miki index PROJECT        list every file in PROJECT's docs/ on its home page, docs/wiki.md, and
                               print each link in docs/ that leads nowhere, each thing that is out of
-                              place, such as a decision outside docs/adr/, and, where a judge is
+                              place, such as a decision outside docs/adr/, each command of another
+                              project that `## Uses` names and that project no longer has, and, where a judge is
                               installed, each thing the code may use that `## Uses` leaves out, with
                               the lines that show it. No agent
     miki settle PROJECT       have PROJECT's own agent settle what the judge flagged, in one call:
@@ -80,9 +81,12 @@ DESCRIBE = ("Describe. Write the top of docs/wiki.md, this project's home page, 
             "AGENTS.md says: under the title, two sentences on what this project is, then `## Uses`, with one line "
             "for each platform, service or repo it depends on. Find them by reading the code and its config, and "
             "list only what you find. Leave out libraries, and the everyday tools nearly every repo names (git, the "
-            "language, its package manager), unless the tool is what this project is about. Keep the `## Pages` list below as it is. Change no other file.")
+            "language, its package manager), unless the tool is what this project is about. For another of the team's "
+            "repos, put what of it this project runs, reads or must agree with in brackets right after the name, in "
+            "code font. Keep the `## Pages` list below as it is. Change no other file.")
 TOOLS = "tools.md"  # in the wiki repo: the everyday tools that nearly every repo names, under `## Tools`, never asked about
 NOT_USED = "Not used"  # the heading on a home page for what the project names and does not use, each with its reason
+NAME_ENDS = r" [\u2013\u2014-] |[:,(]"  # where the name on a line of a list ends: at its dash, colon, comma or bracket
 SHOWN = 5  # how many things the judge found are printed at once, strongest first
 FLAGS = "flags.jsonl"  # in the wiki repo: each thing the judge flagged in a project, and how it was settled
 SETTLED = {"uses": "under `## Uses`", "not used": f"under `## {NOT_USED}`", "tools": f"on the wiki's {TOOLS}", "itself": "the project itself"}
@@ -246,7 +250,9 @@ def add(main: Path, project: Path, by_pull_request: bool = False) -> None:
              f"learned about it.\n\nIn the same change as the work, keep these up to date:\n\n"
              f"- `{POINTER}`: two sentences on what this project is; `## Uses`, one line for each platform, service "
              f"or repo it depends on, not libraries (`- Name — what for`); `## Key docs`, a link to each doc that "
-             f"matters most. This page is the home page of the project's docs: below what you write, miki keeps "
+             f"matters most. When the thing is another project in the wiki, say what of it this project runs, reads "
+             f"or must agree with, in brackets right after the name and in code font: "
+             f"`- ds-next (`ds-next mcp`, `ds-next decide`) — what for`. miki looks for each in that project. This page is the home page of the project's docs: below what you write, miki keeps "
              f"`## Pages`, a link to every file in `docs/`. Leave that list alone.\n"
              f"- `docs/log.md`: one line for each change to what the project uses, runs on or decides, newest last: "
              f"`- YYYY-MM-DD — what changed, and why`.\n"
@@ -599,14 +605,22 @@ def same(name: str) -> str:
 def listed(pointer: str, heading: str = "uses") -> list[tuple[str, str]]:
     """The lines under one heading of a pointer: each one's name, which is its text before its dash, colon,
     comma or bracket, and what the line says after the name."""
+    found = []
+    for line in under(pointer, heading):
+        name, *rest = re.split(NAME_ENDS, line, maxsplit=1)
+        if name.strip(" *`"):
+            found.append((name.strip(" *`"), "".join(rest).strip()))
+    return found
+
+
+def under(pointer: str, heading: str = "uses") -> list[str]:
+    """The list items under one heading of a pointer, each without its bullet."""
     found, inside = [], False
     for line in pointer.splitlines():
         if line.startswith("#"):
             inside = line.strip("# ").lower() == heading.lower()
         elif inside and re.match(r"\s*[-*] ", line):
-            name, *rest = re.split(r" [\u2013\u2014-] |[:,(]", re.sub(r"^\s*[-*] ", "", line), maxsplit=1)
-            if name.strip(" *`"):
-                found.append((name.strip(" *`"), "".join(rest).strip()))
+            found.append(re.sub(r"^\s*[-*] ", "", line))
     return found
 
 
@@ -749,6 +763,26 @@ def code_files(project: Path) -> set[str]:
     if not kept.returncode:
         return set(kept.stdout.split("\0")) - {""}
     return {p.relative_to(project).as_posix() for p in project.rglob("*") if p.is_file() and not NOT_CODE & set(p.relative_to(project).parts)}
+
+
+def of_others(project: Path) -> list[str]:
+    """What a project says it uses of another project in the wiki, and that project does not have. On a line
+    under `## Uses`, the brackets right after the name hold it, each thing in code font:
+    `- ds-next (`ds-next mcp`) — what for`. Each is looked for, as text, in the other project's committed files."""
+    wiki, home = team_wiki(), project / POINTER
+    if wiki is None or not (wiki / "miki.json").is_file() or not home.is_file():
+        return []
+    others = {name: (wiki / path).resolve() for name, path in config(wiki)["projects"].items() if name != project.name}
+    found = []
+    for line in under(home.read_text(encoding="utf-8")):
+        name = re.split(NAME_ENDS, line, maxsplit=1)[0]
+        other = next((o for o in others if name.strip(" *`") and named(name.strip(" *`"), settling([(o, "")], {}), {})), None)
+        if other is None or not line[len(name):].startswith("("):
+            continue  # not a project in the wiki, or no brackets right after its name
+        for thing in re.findall(r"`([^`\n]+)`", line[len(name) + 1:].split(")")[0]):
+            if git(others[other], "grep", "-q", "-F", "-e", thing, "HEAD").returncode == 1:  # 1: looked, and it is not there
+                found.append(f"{POINTER} uses `{thing}` of {other}, which is not in {other}'s committed files")
+    return found
 
 
 def team_wiki() -> Path | None:
@@ -1068,7 +1102,7 @@ def main(argv: list[str]) -> int:
             print(f"{where.name} has no docs/ folder.")
             return 2
         files = code_files(where)
-        found = [*misplaced(where), *index(where, None if git(where, "rev-parse", "--git-dir").returncode else files)]
+        found = [*misplaced(where), *index(where, None if git(where, "rev-parse", "--git-dir").returncode else files), *of_others(where)]
         flags, skipped = unlisted(where, files)
         found += flags
         print("\n".join(found) if found else f"{where.name}: every file in docs/ is on {POINTER}, every link leads somewhere, "

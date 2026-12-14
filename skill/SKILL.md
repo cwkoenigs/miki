@@ -113,7 +113,10 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
    date and prints what is out of place, each link that leads nowhere, and each thing the code may
    use that `## Uses` on `docs/wiki.md` leaves out. That last part is read by miki's judge, a small
    trained model: it prints the five it is most sure of, each with the two lines that show it.
-2. For what is out of place or a dead link, go to Reorganize.
+2. For what is out of place or a dead link, go to Reorganize. For a line that says the repo uses
+   something of another project which that project does not have: look in the other project for
+   what it is called now and correct the brackets on the `## Uses` line, or, when the code here
+   still calls the old name, tell the user: the code is what is broken.
 3. **Settle what the judge printed.** Run `miki settle .` About a minute or two, one agent call:
    the project's agent reads every flag with its lines and writes each thing under `## Uses` or
    under `## Not used` with its reason. The rules it follows are `settle.md` in the miki-kit

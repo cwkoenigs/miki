@@ -23,6 +23,7 @@ miki
 ├── Every judgment is checked        nothing a model wrote is taken on trust
 │   ├── a wiki page                  against the source it cites
 │   ├── a project's Uses list        against its code, by the judge
+│   ├── what it uses of another      against that project's committed files, as text
 │   ├── a flag from the judge        against the two lines it shows, by the project's agent
 │   └── the agent's answer           by the judge reading again, and by the log
 ├── Settled once, in writing         asked once and never again
@@ -89,6 +90,7 @@ miki
 │   │   ├── list                     every file in docs/ under its folder
 │   │   ├── put                      the Pages list, between its two markers
 │   │   └── follow                   each link, and return those that lead nowhere
+│   ├── of_others                    each command of another project that project no longer has
 │   └── unlisted                     what the code may use and ## Uses leaves out
 │       ├── listed                   ## Uses and ## Not used, name and reason
 │       ├── judge                    the folder of the judge on this machine

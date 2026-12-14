@@ -5,6 +5,8 @@ leaves out. The judge is often wrong. For each flag, open the lines it gives, re
 and decide from the code, not from the flag. Then write the answer on `docs/wiki.md`:
 
 - **The project depends on it.** Add a line under `## Uses`: `- Name — what for`.
+  When it is another of the team's repos, put what of it this project runs, reads or must agree with in
+  brackets right after the name, in code font: `` - ds-next (`ds-next mcp`) — what for ``.
 - **It is part of something already listed**, such as a command that belongs to a listed service. Name it
   on that thing's line under `## Uses`. Do not put it under `## Not used`: it is used.
 - **It is only named, or it is another thing with the same word.** Add a line under `## Not used`:

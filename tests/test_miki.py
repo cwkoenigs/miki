@@ -581,6 +581,35 @@ class Index(MikiTest):
         self.assertNotIn("has no status miki can read", self.area.miki("check", str(self.main)).stdout)
 
 
+class OfOthers(MikiTest):
+    """What a project says it uses of another project is looked for in that project."""
+
+    def test_a_command_the_other_project_no_longer_has_is_printed(self):
+        self.area.start()
+        beta, home = self.area.root / "beta", self.area.root / "home"
+        home.mkdir()
+        (home / ".miki").write_text(f"{self.main}\n", encoding="utf-8")
+        (beta / "run.sh").write_text("# beta load: fills the orders\n", encoding="utf-8")
+        self.area.commit(beta, "A command")
+        page = self.alpha / "docs" / "wiki.md"
+        text = page.read_text(encoding="utf-8")
+
+        def index(line: str):
+            page.write_text(text.replace("## Uses\n", "## Uses\n\n" + line + "\n", 1), encoding="utf-8")
+            return self.area.miki("index", str(self.alpha), HOME=str(home))
+
+        self.assertIn("## Uses\n", text)
+        done = index("- beta (`beta load`, `beta drop`) — fills the orders, read by `app.py`")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["docs/wiki.md uses `beta drop` of beta, which is not in beta's committed files"])
+        for line in ("- beta (`beta load`) — fills the orders, read by `gone.py`",  # code font after the brackets is the project's own
+                     "- beta — fills the orders with `beta drop`",  # nothing in brackets after the name
+                     "- beta — `beta drop` is gone (and so is this)",  # brackets, but not right after the name
+                     "- Snowflake (`beta drop`) — not a project in the wiki"):
+            done = index(line)
+            self.assertEqual(done.returncode, 0, line + "\n" + done.stdout + done.stderr)
+
+
 class Decisions(MikiTest):
     OLD = "raw/alpha/docs/adr/0001-read-orders-through-a-view.md"
 
