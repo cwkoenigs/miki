@@ -23,10 +23,12 @@ miki
 ├── Every judgment is checked        nothing a model wrote is taken on trust
 │   ├── a wiki page                  against the source it cites
 │   ├── a project's Uses list        against its code, by the judge
-│   └── a flag from the judge        against the two lines it shows, by a reader
+│   ├── a flag from the judge        against the two lines it shows, by the project's agent
+│   └── the agent's answer           by the judge reading again, and by the log
 ├── Settled once, in writing         asked once and never again
 │   ├── ## Uses and ## Not used      for one project, on its home page
 │   ├── tools.md                     for every project, in the wiki
+│   ├── flags.jsonl                  each flag and how it was settled: what the judge learns from
 │   └── "open" in miki.json          what a repair left as it was
 ├── Run again, change nothing        the same command twice is safe
 │   ├── put                          writes a file only when its text differs
@@ -97,7 +99,14 @@ miki
 │       ├── is_settled               on either list, or on the wiki's tools.md
 │       ├── pick                     up to eight lines, the kinds taking turns
 │       ├── scores                   judge.py, a program of its own, rates each line
+│       ├── keep_flags               the wiki's flags.jsonl: a new flag, or how an old one was settled
 │       └── print                    the five it is most sure of, two lines each
+├── settle PROJECT                   settle what the judge flagged
+│   ├── judged                       as unlisted reads it: no flag, no agent
+│   ├── agent                        "Settle." with settle.md and every flag, one call
+│   ├── judged                       again: how each was settled, what is left open
+│   ├── refuse                       an agent that changed any other file
+│   └── commit                       "Settle what the judge flagged", unless it is the project's to make
 ├── sync MAIN                        copy each project into the wiki
 │   ├── for each project
 │   │   ├── skip                     a branch with no docs/wiki.md
@@ -132,7 +141,7 @@ miki
     ├── check                        what is still wrong
     ├── log                          findings.jsonl: wrong and fixed or not, left out, the project's
     ├── put                          miki.json: what was read, and what stays open
-    ├── commit                       "Ingest <projects>"
+    ├── commit                       "Ingest <projects>", with flags.jsonl
     └── publish                      push, when the wiki has a remote
 ```
 
@@ -152,6 +161,7 @@ my-wiki/
 ├── miki.json            the projects, what the last ingest read, what stays open
 ├── tools.md             everyday tools no project is asked about
 ├── findings.jsonl       each finding, and whether the repair fixed it
+├── flags.jsonl          each thing the judge flagged, and how it was settled
 ├── templates/           one folder for each type of new project
 ├── raw/                 read-only copies: written by miki, never edited
 │   ├── <project>/       a project's committed docs/ and prose

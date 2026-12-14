@@ -18,6 +18,9 @@
                               place, such as a decision outside docs/adr/, and, where a judge is
                               installed, each thing the code may use that `## Uses` leaves out, with
                               the lines that show it. No agent
+    miki settle PROJECT       have PROJECT's own agent settle what the judge flagged, in one call:
+                              each thing goes under `## Uses` or `## Not used` with its reason, by the
+                              rules in settle.md, and what it cannot tell goes on the status page
     miki sync MAIN            bring each project's home page up to date, then copy its committed
                               docs/ and prose into raw/. No agent
     miki check MAIN           compare the wiki with its sources, and print what does not match. No agent
@@ -81,6 +84,8 @@ DESCRIBE = ("Describe. Write the top of docs/wiki.md, this project's home page, 
 TOOLS = "tools.md"  # in the wiki repo: the everyday tools that nearly every repo names, under `## Tools`, never asked about
 NOT_USED = "Not used"  # the heading on a home page for what the project names and does not use, each with its reason
 SHOWN = 5  # how many things the judge found are printed at once, strongest first
+FLAGS = "flags.jsonl"  # in the wiki repo: each thing the judge flagged in a project, and how it was settled
+SETTLED = {"uses": "under `## Uses`", "not used": f"under `## {NOT_USED}`", "tools": f"on the wiki's {TOOLS}", "itself": "the project itself"}
 TOKEN = re.compile(r"[a-z0-9][a-z0-9.\-/'&+]*[a-z0-9+]|[a-z0-9]")  # a word, as the judge's training read one
 LOCKS = {"uv.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "cargo.lock", "pixi.lock", "bun.lockb", "pdm.lock"}
 NOT_CODE = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", "site-packages", "vendor", ".next"}
@@ -721,13 +726,47 @@ def scores(bundle: Path, settings: dict, asked: dict[str, list[str]]) -> dict[st
     return got
 
 
-def unlisted(project: Path, files: set[str]) -> tuple[list[str], str]:
-    """What a project's code may use that its home page does not list, as the judge reads it, strongest first
-    and with the two lines that show it most. A thing under `## Uses` or under `## Not used`, or named on a
-    line of either, is settled and is not judged; so is one written there another way (hyphens for spaces, a
-    leading "the") and the command line of one ("X CLI" when X is there). An everyday tool, on the wiki's
-    tools.md, is settled for every project. Also a thing under both headings, and one under `## Not used` with no reason. Returns
-    the findings, and why the judge did not run when it did not."""
+def settling(pairs: list[tuple[str, str]], also: dict) -> list[str]:
+    """The lines of one list as they are compared: each name under its spellings, and each whole line, so a
+    thing named anywhere on a line is settled by it."""
+    said = [spelling for name, _ in pairs for spelling in spellings(name, also)]
+    said += [" ".join(TOKEN.findall(f"{name} {rest}".lower())) for name, rest in pairs]
+    return [f" {loose(words)} " for words in said]
+
+
+def named(name: str, lines: list[str], also: dict) -> bool:
+    """Whether a list names a thing, under any of its spellings, or as the command line of one it names:
+    Cortex Code settles Cortex Code CLI."""
+    ways = {loose(way) for way in spellings(name, also)}
+    ways |= {way[:-4] for way in ways if way.endswith(" cli")}
+    return any(f" {way} " in line for way in ways for line in lines)
+
+
+def code_files(project: Path) -> set[str]:
+    """The files of a project the judge may read: not what git ignores, which may be private. Where there is
+    no git, every file but those in folders that hold no code of the project's own."""
+    kept = git(project, "ls-files", "-co", "--exclude-standard", "-z")
+    if not kept.returncode:
+        return set(kept.stdout.split("\0")) - {""}
+    return {p.relative_to(project).as_posix() for p in project.rglob("*") if p.is_file() and not NOT_CODE & set(p.relative_to(project).parts)}
+
+
+def team_wiki() -> Path | None:
+    """The wiki this machine uses, as `miki install` noted it in ~/.miki."""
+    try:
+        wiki = Path((Path.home() / ".miki").read_text(encoding="utf-8").strip())
+    except OSError:
+        return None
+    return wiki if wiki.is_dir() else None
+
+
+def judged(project: Path, files: set[str]) -> tuple[list[str], list[tuple[float, str, list[dict]]], str, object]:
+    """What the judge makes of a project: what is wrong with the two lists themselves, each thing the code may
+    use that neither list settles, strongest first, with its score and the two lines that show it most, why
+    the judge did not run when it did not, and how a name is settled. A thing under `## Uses` or under
+    `## Not used`, or named on a line of either, is settled and is not judged; so is one written there another
+    way (hyphens for spaces, a leading "the") and the command line of one ("X CLI" when X is there). An
+    everyday tool, on the wiki's tools.md, is settled for every project. Each flag is kept in the wiki's log."""
     home = project / POINTER
     text = home.read_text(encoding="utf-8") if home.is_file() else ""
     said, away = listed(text), listed(text, NOT_USED)
@@ -736,45 +775,122 @@ def unlisted(project: Path, files: set[str]) -> tuple[list[str], str]:
     found += [f"{POINTER} has {name} under `## {NOT_USED}` with no reason: say why it is named, and where" for name, why in away if not why]
     installed = judge()
     if installed is None:
-        return found, "No judge is installed here, so `## Uses` was not checked against the code."
+        return found, [], "No judge is installed here, so `## Uses` was not checked against the code.", None
     bundle, settings, names = installed
     also = settings.get("aliases", {})
     tools: list[tuple[str, str]] = []
-    try:  # the team's own names: what every project in the wiki says it uses
-        wiki = Path((Path.home() / ".miki").read_text(encoding="utf-8").strip())
+    wiki = team_wiki()
+    if wiki:  # the team's own names: what every project in the wiki says it uses
         names = [*names, *(name for page in sorted(wiki.glob(f"raw/*/{POINTER}")) for name in uses(page.read_text(encoding="utf-8")))]
         if (wiki / TOOLS).is_file():  # and the everyday tools, which are settled there once for every project
             tools = listed((wiki / TOOLS).read_text(encoding="utf-8"), "Tools")
-    except OSError:
-        pass
-    settled = [spelling for name, _ in [*said, *away, *tools, (project.name, "")] for spelling in spellings(name, also)]
-    settled += [" ".join(TOKEN.findall(f"{name} {rest}".lower())) for name, rest in [*said, *away, *tools]]  # named anywhere on a line of any of the lists
-    settled = [f" {loose(words)} " for words in settled]
+    lists = {"uses": settling(said, also), "not used": settling(away, also), "tools": settling(tools, also),
+             "itself": settling([(project.name, "")], also)}  # fmt: skip
 
-    def is_settled(name: str) -> bool:
-        """Under any of its spellings, and as the command line of a settled thing: Cortex Code settles Cortex Code CLI."""
-        ways = {loose(way) for way in spellings(name, also)}
-        ways |= {way[:-4] for way in ways if way.endswith(" cli")}
-        return any(f" {way} " in line for way in ways for line in settled)
+    def how(name: str) -> str:
+        """Which list settles a name: uses, not used, tools or itself. Empty when none does."""
+        return next((way for way, lines in lists.items() if named(name, lines, also)), "")
 
     seen = mentions(project, set(names), files, also)
-    asked = {name: pick(lines, settings.get("lines", 8)) for name, lines in seen.items() if not is_settled(name)}
+    asked = {name: pick(lines, settings.get("lines", 8)) for name, lines in seen.items() if not how(name)}
     try:
         got = scores(bundle, settings, {name: [line["text"] for line in lines] for name, lines in asked.items()})
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as why:
-        return found, f"The judge in {bundle} did not run, so `## Uses` was not checked against the code: {why}"
+        return found, [], f"The judge in {bundle} did not run, so `## Uses` was not checked against the code: {why}", None
     rated = []
     for name, lines in asked.items():
         best = sorted(zip(got[name], range(len(lines))), key=lambda one: (-one[0], one[1]))[:2]  # its two most convincing lines
-        if sum(sure for sure, _ in best) / len(best) >= settings.get("cut", 0.5):
-            rated.append((-sum(sure for sure, _ in best) / len(best), name, [lines[at] for _, at in best]))
-    for _, name, proof in sorted(rated)[:SHOWN]:
+        sure = sum(score for score, _ in best) / len(best)
+        if sure >= settings.get("cut", 0.5):
+            rated.append((sure, name, [lines[at] for _, at in best]))
+    rated.sort(key=lambda one: (-one[0], one[1]))
+    keep_flags(project, rated, how)
+    return found, rated, "", how
+
+
+def keep_flags(project: Path, rated: list[tuple[float, str, list[dict]]], how) -> None:
+    """The wiki's flags.jsonl, the record the judge learns from: one line when the judge first flags a thing in
+    a project, with its score and the lines that showed it, and one line when that thing is settled, with the
+    list that settled it, or `gone` when the code no longer shows it. A flag that is still open is not written
+    again. The text of a line is kept only from a file the project has committed, as raw/ holds only what is
+    committed. Nothing is written on a machine with no wiki noted."""
+    wiki = team_wiki()
+    if wiki is None:
+        return
+    log, waiting = wiki / FLAGS, {}
+    for line in log.read_text(encoding="utf-8").splitlines() if log.is_file() else []:
+        one = json.loads(line)
+        if one.get("project") == project.name:
+            if one["kind"] == "flag":
+                waiting[one["name"]] = one
+            else:
+                waiting.pop(one["name"], None)
+    date, kept = time.strftime("%Y-%m-%d"), set(git(project, "ls-files", "-z").stdout.split("\0"))
+    flagged = {name for _, name, _ in rated}
+    new = [{"date": date, "project": project.name, "kind": "flag", "name": name, "score": round(sure, 4),
+            "lines": [{"file": line["file"], "line": line["line"], **({"text": line["text"]} if line["file"] in kept else {})} for line in proof]}
+           for sure, name, proof in rated if name not in waiting]  # fmt: skip
+    new += [{"date": date, "project": project.name, "kind": "settled", "name": name, "how": how(name) or "gone"}
+            for name in waiting if name not in flagged]  # fmt: skip
+    if new:
+        with log.open("a", encoding="utf-8") as out:
+            out.write("".join(json.dumps(line) + "\n" for line in new))
+
+
+def unlisted(project: Path, files: set[str]) -> tuple[list[str], str]:
+    """What `miki index` prints of the judge's reading: what is wrong with the two lists, then the five things
+    it is most sure the code uses and neither list settles, each with its two lines, and how many wait behind."""
+    found, rated, why, _ = judged(project, files)
+    for _, name, proof in rated[:SHOWN]:
         found.append(f"{POINTER} does not list {name}, which the code may use: " + ", ".join(f"{line['file']}:{line['line']}" for line in proof))
     if rated:
         found.append((f"{len(rated) - SHOWN} more wait behind these. " if len(rated) > SHOWN else "")
                      + f"Settle each one on {POINTER}: a line under `## Uses`, or a line under `## {NOT_USED}` that says "
                        f"why it is named, and where.")  # fmt: skip
-    return found, ""
+    return found, why
+
+
+def settle(project: Path) -> int:
+    """Have the project's own agent settle what the judge flagged: one call, with every flag and the lines
+    that show it, by the rules in the kit's settle.md. Then the judge reads the project again, so each answer
+    is checked and logged. The change is committed alone, unless the page had changes of its own waiting or
+    the project takes changes by pull request and its remote has the branch it is on. An agent that changed
+    any other file has nothing committed. No flag, no agent."""
+    files = code_files(project)
+    found, rated, why, _ = judged(project, files)
+    if why:
+        print(why, file=sys.stderr)
+        return 1
+    if not rated:
+        print("\n".join(found) if found else f"{project.name}: the judge flags nothing, so nothing was settled and no agent was started.")
+        return 1 if found else 0
+    ours = (POINTER, STATUS)
+    waiting = git(project, "status", "--porcelain", "--", *ours).stdout.strip()
+    before = set(git(project, "status", "--porcelain").stdout.splitlines())
+    asked = "; ".join(f"{i}) {name}: " + ", ".join(f"{line['file']}:{line['line']}" for line in proof) for i, (_, name, proof) in enumerate(rated, 1))
+    if not agent(project, "Settle. " + (KIT / "settle.md").read_text(encoding="utf-8") + "\nThe judge flagged: " + asked, POINTER):
+        return 1
+    found, left, why, how = judged(project, files)
+    if why:
+        print(why, file=sys.stderr)
+        return 1
+    still = {name for _, name, _ in left}
+    for _, name, _ in rated:
+        print(f"{name}: " + ("left open" if name in still else SETTLED.get(how(name), "no longer flagged")))
+    print("\n".join(found), end="\n" if found else "")
+    strayed = sorted(line[3:] for line in set(git(project, "status", "--porcelain").stdout.splitlines()) - before if line[3:] not in ours)
+    wiki = team_wiki()
+    by_pull_request = bool(wiki and (wiki / "miki.json").is_file() and project.name in config(wiki).get(BY_PR, []))
+    if strayed:
+        print(f"The agent also changed {', '.join(strayed)}, which it was not asked to. Nothing was committed.")
+        return 1
+    if waiting:
+        print(f"{project.name}: {POINTER} or {STATUS} had changes of its own, so what was settled is written and not committed.")
+    elif by_pull_request and shared(project):
+        print(f"{project.name}: what was settled is written and not committed: this project takes changes by pull request, so the next one carries it.")
+    else:
+        commit(project, "Settle what the judge flagged", *[path for path in ours if (project / path).is_file()])
+    return 1 if still or found else 0
 
 
 def status_of(lines: list[str]) -> str:
@@ -892,6 +1008,8 @@ def ingest(main: Path) -> int:
     found = check(main, data)
     if not waiting and found == settled:
         commit(main, "Update what is open", OPEN)  # work in a project came after its status page
+        if (main / FLAGS).is_file():
+            commit(main, "Log what the judge flagged", FLAGS)
         print("Nothing to ingest, so no agent was started.")
         publish(main)
         return 0
@@ -923,14 +1041,14 @@ def ingest(main: Path) -> int:
     put(main / "miki.json", json.dumps(data, indent=2) + "\n")
     names = sorted({f.split("/")[1] for f in waiting})
     commit(main, "Ingest " + ", ".join(names) if names else "Repair the wiki",
-           "miki.json", "raw", "wiki", *([LOG] if (main / LOG).is_file() else []))  # fmt: skip
+           "miki.json", "raw", "wiki", *[log for log in (LOG, FLAGS) if (main / log).is_file()])  # fmt: skip
     publish(main)
     return 0
 
 
 def main(argv: list[str]) -> int:
     flags, argv = [a for a in argv if a.startswith("--")], [a for a in argv if not a.startswith("--")]
-    if len(argv) < 2 or flags not in ([], ["--by-pull-request"]) or (flags and argv[0] != "add") or argv[0] not in ("init", "install", "new", "add", "index", "sync", "check", "ingest") or (argv[0] in ("new", "add") and len(argv) < 3):
+    if len(argv) < 2 or flags not in ([], ["--by-pull-request"]) or (flags and argv[0] != "add") or argv[0] not in ("init", "install", "new", "add", "index", "settle", "sync", "check", "ingest") or (argv[0] in ("new", "add") and len(argv) < 3):
         print(__doc__)
         return 2
     where = Path(argv[1]).resolve()
@@ -949,11 +1067,8 @@ def main(argv: list[str]) -> int:
         if not (where / "docs").is_dir():
             print(f"{where.name} has no docs/ folder.")
             return 2
-        kept = git(where, "ls-files", "-co", "--exclude-standard", "-z")  # not what git ignores: it may be private
-        files = None if kept.returncode else set(kept.stdout.split("\0")) - {""}
-        found = [*misplaced(where), *index(where, files)]
-        if files is None:  # not a git repo: every file, but for folders that hold no code of its own
-            files = {p.relative_to(where).as_posix() for p in where.rglob("*") if p.is_file() and not NOT_CODE & set(p.relative_to(where).parts)}
+        files = code_files(where)
+        found = [*misplaced(where), *index(where, None if git(where, "rev-parse", "--git-dir").returncode else files)]
         flags, skipped = unlisted(where, files)
         found += flags
         print("\n".join(found) if found else f"{where.name}: every file in docs/ is on {POINTER}, every link leads somewhere, "
@@ -961,6 +1076,11 @@ def main(argv: list[str]) -> int:
         if skipped:
             print(skipped, file=sys.stderr)
         return 1 if found else 0
+    elif argv[0] == "settle":
+        if not (where / POINTER).is_file():
+            print(f"{where.name} has no {POINTER}. miki add starts it.")
+            return 2
+        return settle(where)
     elif argv[0] == "sync":
         sync(where)
     elif argv[0] == "check":

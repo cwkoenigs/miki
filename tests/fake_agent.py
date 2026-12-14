@@ -8,6 +8,10 @@ pages fresh, so a changed or removed fact is handled.
     MIKI_TEST_CALLS=FILE   add the request to FILE, one line per call
     FAKE_MISTAKE=1         on an ingest, also state an id no source has, for the check to catch
     FAKE_NO_DOCS_LINK=1    on an ingest, leave the links to each project's docs and to the status page out of the index
+    FAKE_STRAY=1           on a settle, also write a file it was not asked to
+
+Asked to settle, in a project: it puts the first thing the judge flagged under `## Uses`, each other one
+under `## Not used` with a reason, and one named Unsure on neither list.
 """
 
 import os
@@ -22,6 +26,19 @@ if request.startswith("Describe."):  # asked in a project, not in the wiki: say 
     if os.environ.get("MIKI_TEST_DESCRIBED"):
         with open(os.environ["MIKI_TEST_DESCRIBED"], "a", encoding="utf-8") as asked:
             asked.write(Path.cwd().name + "\n")
+    sys.exit(0)
+if request.startswith("Settle."):
+    names = [part.split(") ", 1)[1].rsplit(": ", 1)[0] for part in request.rsplit("The judge flagged: ", 1)[1].split("; ")]
+    names = [name for name in names if name != "Unsure"]
+    home = Path("docs/wiki.md")
+    text, mark = home.read_text(encoding="utf-8"), "<!-- miki:pages:start -->"
+    said = "".join(f"- {name} — the stand-in read the lines\n" for name in names[:1])
+    said += ("\n## Not used\n\n" + "".join(f"- {name} — only named, the stand-in says\n" for name in names[1:])) if names[1:] else ""
+    home.write_text(text.replace(mark, said + "\n" + mark) if mark in text else text + said, encoding="utf-8")
+    if os.environ.get("FAKE_STRAY"):
+        Path("stray.txt").write_text("not asked for\n", encoding="utf-8")
+    with open(os.environ["MIKI_TEST_CALLS"], "a", encoding="utf-8") as calls:
+        calls.write("Settle. " + ", ".join(names) + "\n")
     sys.exit(0)
 if os.environ.get("MIKI_TEST_CALLS"):
     with open(os.environ["MIKI_TEST_CALLS"], "a", encoding="utf-8") as calls:

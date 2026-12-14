@@ -114,25 +114,24 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
    use that `## Uses` on `docs/wiki.md` leaves out. That last part is read by miki's judge, a small
    trained model: it prints the five it is most sure of, each with the two lines that show it.
 2. For what is out of place or a dead link, go to Reorganize.
-3. **Settle each thing the judge printed.** Open the lines it gives and read them. The judge is
-   often wrong, so decide from the lines and the code around them, not from the flag.
-   - The project depends on it: add a line under `## Uses`, `- Name — what for`.
-   - It is part of something already listed, such as a command that belongs to a listed service:
-     name it on that thing's line under `## Uses`. A name written anywhere on a line is settled.
-     Do not put it under `## Not used`: it is used.
-   - It is only named, or it is another thing with the same word: add a line under `## Not used`,
-     `- Name — why it is named, and where`. Start the heading below `## Uses` when the page has
-     none.
-   - It is an everyday tool that nearly every repo names, such as git, the language or its
-     package manager: it belongs on `WIKI/tools.md`, which settles it for every project at once.
-     Ask the user before adding a name there, then commit that file in the wiki.
-   - It is used, but is not a platform, a service or a repo, such as a library in one test: put
-     it under `## Not used` and say exactly that in the reason.
-   - You cannot tell: ask the user, with the lines.
+3. **Settle what the judge printed.** Run `miki settle .` About a minute or two, one agent call:
+   the project's agent reads every flag with its lines and writes each thing under `## Uses` or
+   under `## Not used` with its reason. The rules it follows are `settle.md` in the miki-kit
+   folder; they are the only copy. It prints how each thing was settled. miki commits the change
+   alone, unless the repo takes changes by pull request and you are on a branch its remote has,
+   or the page had changes of its own.
+   - Read what it wrote: `git show` or `git diff -- docs/wiki.md docs/status.md`. The judge is
+     often wrong and the agent can be too, so check each reason against the lines. Fix a wrong
+     one by hand, by the same rules.
+   - What it could not tell, and each everyday tool, is a line on `docs/status.md`. Tell the user
+     those. An everyday tool that nearly every repo names belongs on `WIKI/tools.md`, which
+     settles it for every project at once: ask the user before adding a name there, then commit
+     that file in the wiki.
    A settled thing is not printed again, under another spelling either: hyphens for spaces, a
-   leading "the", or "X CLI" when X is settled. Both lists are what the judge learns from next, so write
-   what is true, never a line only to quiet the check.
-4. Run `miki index .` again: more may wait behind the first five. Repeat until it prints none.
+   leading "the", or "X CLI" when X is settled. Every flag and how it was settled is kept in
+   `WIKI/flags.jsonl`, which the judge learns from next, so the lists say what is true, never a
+   line only to quiet the check.
+4. Run `miki index .` again. When it still prints a thing, settle it by hand or ask the user, with the lines.
 5. Commit `docs/wiki.md` with the work, the way this repo takes a change to its docs, then push.
 
 When it says no judge is installed, the rest of the check still ran. Tell the user: the judge is

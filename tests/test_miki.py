@@ -656,10 +656,8 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class Judge(MikiTest):
-    """`miki index` has the judge read the code, and prints what it may use that `## Uses` leaves out."""
-
-    SETTLE = "Settle each one on docs/wiki.md: a line under `## Uses`, or a line under `## Not used` that says why it is named, and where."
+class Shop(MikiTest):
+    """A small project with a judge to read it, for the tests of the judge and of settling."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -690,6 +688,12 @@ class Judge(MikiTest):
     def say(self, text: str) -> None:
         with (self.shop / "docs" / "wiki.md").open("a", encoding="utf-8") as page:
             page.write(text)
+
+
+class Judge(Shop):
+    """`miki index` has the judge read the code, and prints what it may use that `## Uses` leaves out."""
+
+    SETTLE = "Settle each one on docs/wiki.md: a line under `## Uses`, or a line under `## Not used` that says why it is named, and where."
 
     def test_a_thing_the_code_uses_and_the_list_leaves_out_is_printed_with_its_lines(self):
         done = self.index()
@@ -791,3 +795,76 @@ class Judge(MikiTest):
         done = subprocess.run([sys.executable, str(TESTS.parent / "miki"), "index", str(self.shop)], capture_output=True, text=True,
                               env={**env, "HOME": str(self.home)})  # fmt: skip
         self.assertEqual(done.stdout.splitlines()[0], "docs/wiki.md does not list Slack, which the code may use: app.py:1, app.py:5")
+
+
+class Settle(Shop):
+    """`miki settle` has the project's agent settle what the judge flagged, and the wiki's log keeps each flag and its answer."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.wiki = self.area.root / "team-wiki"
+        self.wiki.mkdir()
+        (self.home / ".miki").write_text(f"{self.wiki}\n", encoding="utf-8")
+        self.names(["Heroku", "Slack", "Snowflake", "Stripe"])
+        (self.shop / "pay.py").write_text("import stripe\n", encoding="utf-8")
+        self.area.git(self.shop, "init", "-q", "-b", "main")
+        self.area.commit(self.shop, "Start")
+
+    def settle(self, **env: str):
+        return self.area.miki("settle", str(self.shop), **{"MIKI_JUDGE": str(self.judge), "HOME": str(self.home), **env})
+
+    def flags(self) -> list:
+        log = self.wiki / "flags.jsonl"
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
+
+    def test_one_call_settles_every_flag_and_is_committed_alone(self):
+        done = self.settle()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.area.calls(), ["Settle. Slack, Stripe"])
+        self.assertEqual(done.stdout.splitlines()[:2], ["Slack: under `## Uses`", "Stripe: under `## Not used`"])
+        self.assertEqual(self.area.git(self.shop, "log", "-1", "--format=%s").strip(), "Settle what the judge flagged")
+        self.assertEqual(self.area.git(self.shop, "show", "--name-only", "--format=", "HEAD").split(), ["docs/wiki.md"])
+        self.assertEqual(self.index().returncode, 0)
+        done = self.settle()  # again: nothing is flagged, so no agent
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("no agent was started", done.stdout)
+        self.assertEqual(len(self.area.calls()), 1)
+
+    def test_the_log_keeps_each_flag_once_and_then_how_it_was_settled(self):
+        (self.shop / "notes.txt").write_text("We page through PagerDuty.\n", encoding="utf-8")  # not committed
+        self.names(["Heroku", "Slack", "Snowflake", "Stripe", "PagerDuty"])
+        self.index()
+        self.index()
+        first = self.flags()
+        self.assertEqual(sorted((line["kind"], line["name"]) for line in first), [("flag", "PagerDuty"), ("flag", "Slack"), ("flag", "Stripe")])
+        slack = next(line for line in first if line["name"] == "Slack")
+        self.assertEqual((slack["project"], slack["score"], [line["file"] for line in slack["lines"]]), ("shop", 0.9, ["app.py", "app.py"]))
+        self.assertIn("slack_sdk", slack["lines"][0]["text"])
+        self.assertNotIn("text", next(line for line in first if line["name"] == "PagerDuty")["lines"][0])  # its file is not committed
+        (self.shop / "notes.txt").unlink()
+        self.settle()
+        self.assertEqual([(line["name"], line["how"]) for line in self.flags()[3:]], [("PagerDuty", "gone"), ("Slack", "uses"), ("Stripe", "not used")])
+
+    def test_a_thing_the_agent_could_not_tell_is_left_open(self):
+        self.names(["Heroku", "Slack", "Snowflake", "Stripe", "Unsure"])
+        (self.shop / "x.py").write_text("import unsure\n", encoding="utf-8")
+        done = self.settle()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Unsure: left open", done.stdout.splitlines())
+        self.assertEqual([line["name"] for line in self.flags() if line["kind"] == "settled"], ["Slack", "Stripe"])
+
+    def test_an_agent_that_changes_another_file_has_nothing_committed(self):
+        before = self.area.head(self.shop)
+        done = self.settle(FAKE_STRAY="1")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("The agent also changed stray.txt, which it was not asked to. Nothing was committed.", done.stdout)
+        self.assertEqual(self.area.head(self.shop), before)
+
+    def test_an_ingest_commits_the_log_in_the_wiki(self):
+        self.area.start()
+        (self.home / ".miki").write_text(f"{self.main}\n", encoding="utf-8")
+        self.index()
+        self.ingest(HOME=str(self.home))
+        self.assertIn("flags.jsonl", self.area.git(self.main, "ls-files").split())
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain", "--", "flags.jsonl"), "")
+
