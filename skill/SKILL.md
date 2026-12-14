@@ -123,8 +123,11 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
    - It is only named, or it is another thing with the same word: add a line under `## Not used`,
      `- Name — why it is named, and where`. Start the heading below `## Uses` when the page has
      none.
-   - It is used, but is not a platform, a service or a repo, such as git or a library in one
-     test: put it under `## Not used` and say exactly that in the reason.
+   - It is an everyday tool that nearly every repo names, such as git, the language or its
+     package manager: it belongs on `WIKI/tools.md`, which settles it for every project at once.
+     Ask the user before adding a name there, then commit that file in the wiki.
+   - It is used, but is not a platform, a service or a repo, such as a library in one test: put
+     it under `## Not used` and say exactly that in the reason.
    - You cannot tell: ask the user, with the lines.
    A settled thing is not printed again, under another spelling either: hyphens for spaces, a
    leading "the", or "X CLI" when X is settled. Both lists are what the judge learns from next, so write

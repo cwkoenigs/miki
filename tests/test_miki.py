@@ -32,6 +32,14 @@ class SetUp(MikiTest):
         self.area.start()
         self.assertEqual(self.area.state(), before)
 
+    def test_init_starts_the_list_of_everyday_tools_and_keeps_the_teams_own(self):
+        self.area.start()
+        tools = self.area.main / "tools.md"
+        self.assertIn("\n## Tools\n\n- git\n", tools.read_text(encoding="utf-8"))
+        tools.write_text("# Everyday tools\n\n## Tools\n\n- git\n- just\n", encoding="utf-8")
+        self.area.start()
+        self.assertTrue(tools.read_text(encoding="utf-8").endswith("- just\n"))
+
     def test_add_writes_one_block_and_keeps_the_rest(self):
         self.area.start()
         self.area.start()
@@ -735,6 +743,21 @@ class Judge(MikiTest):
         home = (self.shop / "docs" / "wiki.md").read_text(encoding="utf-8")
         self.assertEqual(self.index().stdout.splitlines(), ["docs/wiki.md does not list Great GUI, which the code may use: keys.sh:1", self.SETTLE])
         (self.shop / "docs" / "wiki.md").write_text(home + "- the-great-gui — holds the keys\n", encoding="utf-8")  # hyphens for spaces, and a leading "the"
+        done = self.index()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_an_everyday_tool_on_the_wikis_list_is_never_asked_about(self):
+        wiki = self.area.root / "team-wiki"
+        wiki.mkdir()
+        (self.home / ".miki").write_text(f"{wiki}\n", encoding="utf-8")
+        self.names(["Heroku", "Slack", "Snowflake", "uv", "Python 3"])
+        (self.shop / "Makefile").write_text("install:\n\tuv sync\n\tpython3 load.py\n", encoding="utf-8")
+        self.say("- Slack — texts the barn alerts\n")
+        home = (self.shop / "docs" / "wiki.md").read_text(encoding="utf-8")
+        self.assertEqual(sorted(line.split(",")[0] for line in self.index().stdout.splitlines()[:-1]),
+                         ["docs/wiki.md does not list Python 3", "docs/wiki.md does not list uv"])
+        (self.shop / "docs" / "wiki.md").write_text(home, encoding="utf-8")
+        (wiki / "tools.md").write_text("# Everyday tools\n\n## Tools\n\n- uv\n- Python — also Python 3\n", encoding="utf-8")
         done = self.index()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 

@@ -76,7 +76,9 @@ TEAM = "team"  # the project whose decisions hold for every project
 DESCRIBE = ("Describe. Write the top of docs/wiki.md, this project's home page, as the Shared knowledge section of "
             "AGENTS.md says: under the title, two sentences on what this project is, then `## Uses`, with one line "
             "for each platform, service or repo it depends on. Find them by reading the code and its config, and "
-            "list only what you find. Keep the `## Pages` list below as it is. Change no other file.")
+            "list only what you find. Leave out libraries, and the everyday tools nearly every repo names (git, the "
+            "language, its package manager), unless the tool is what this project is about. Keep the `## Pages` list below as it is. Change no other file.")
+TOOLS = "tools.md"  # in the wiki repo: the everyday tools that nearly every repo names, under `## Tools`, never asked about
 NOT_USED = "Not used"  # the heading on a home page for what the project names and does not use, each with its reason
 SHOWN = 5  # how many things the judge found are printed at once, strongest first
 TOKEN = re.compile(r"[a-z0-9][a-z0-9.\-/'&+]*[a-z0-9+]|[a-z0-9]")  # a word, as the judge's training read one
@@ -125,7 +127,9 @@ def init(main: Path) -> None:
     if not (main / "wiki" / "index.md").is_file():
         put(main / "wiki" / "index.md", "# Wiki\n")
     put(main / "raw" / "docs" / ".keep", "")
-    commit(main, "Start the wiki", "AGENTS.md", "CLAUDE.md", "miki.json", "wiki", "raw/docs/.keep")
+    if not (main / TOOLS).is_file():  # the team's own list from then on
+        put(main / TOOLS, (KIT / TOOLS).read_text(encoding="utf-8"))
+    commit(main, "Start the wiki", "AGENTS.md", "CLAUDE.md", "miki.json", "wiki", "raw/docs/.keep", TOOLS)
 
 
 def install(main: Path, bundle: Path | None = None) -> int:
@@ -721,7 +725,8 @@ def unlisted(project: Path, files: set[str]) -> tuple[list[str], str]:
     """What a project's code may use that its home page does not list, as the judge reads it, strongest first
     and with the two lines that show it most. A thing under `## Uses` or under `## Not used`, or named on a
     line of either, is settled and is not judged; so is one written there another way (hyphens for spaces, a
-    leading "the") and the command line of one ("X CLI" when X is there). Also a thing under both headings, and one under `## Not used` with no reason. Returns
+    leading "the") and the command line of one ("X CLI" when X is there). An everyday tool, on the wiki's
+    tools.md, is settled for every project. Also a thing under both headings, and one under `## Not used` with no reason. Returns
     the findings, and why the judge did not run when it did not."""
     home = project / POINTER
     text = home.read_text(encoding="utf-8") if home.is_file() else ""
@@ -734,13 +739,16 @@ def unlisted(project: Path, files: set[str]) -> tuple[list[str], str]:
         return found, "No judge is installed here, so `## Uses` was not checked against the code."
     bundle, settings, names = installed
     also = settings.get("aliases", {})
+    tools: list[tuple[str, str]] = []
     try:  # the team's own names: what every project in the wiki says it uses
         wiki = Path((Path.home() / ".miki").read_text(encoding="utf-8").strip())
         names = [*names, *(name for page in sorted(wiki.glob(f"raw/*/{POINTER}")) for name in uses(page.read_text(encoding="utf-8")))]
+        if (wiki / TOOLS).is_file():  # and the everyday tools, which are settled there once for every project
+            tools = listed((wiki / TOOLS).read_text(encoding="utf-8"), "Tools")
     except OSError:
         pass
-    settled = [spelling for name, _ in [*said, *away, (project.name, "")] for spelling in spellings(name, also)]
-    settled += [" ".join(TOKEN.findall(f"{name} {rest}".lower())) for name, rest in [*said, *away]]  # named anywhere on a line of either list
+    settled = [spelling for name, _ in [*said, *away, *tools, (project.name, "")] for spelling in spellings(name, also)]
+    settled += [" ".join(TOKEN.findall(f"{name} {rest}".lower())) for name, rest in [*said, *away, *tools]]  # named anywhere on a line of any of the lists
     settled = [f" {loose(words)} " for words in settled]
 
     def is_settled(name: str) -> bool:
