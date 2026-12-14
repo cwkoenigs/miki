@@ -17,4 +17,4 @@ and decide from the code, not from the flag. Then write the answer on `docs/wiki
 
 Write each name as the flag gives it, so the check finds it. Both lists are what the judge learns from
 next, so write what is true, never a line only to quiet the check. Keep the `## Pages` list as it is.
-Change no file but `docs/wiki.md` and `docs/status.md`.
+Change no file but `docs/wiki.md` and `docs/status.md`, and do not commit: miki commits what you wrote.
