@@ -145,7 +145,7 @@ def init(main: Path) -> None:
 
 
 def install(main: Path, bundle: Path | None = None) -> int:
-    """Set this machine up: `miki` on the PATH, miki's skill where Claude Code finds skills, and the wiki's
+    """Set this machine up: `miki` on the PATH, miki's skill where Claude Code and Cortex Code find skills, and the wiki's
     folder in ~/.miki, where the skill reads it. Each is a link to this kit, so the kit's changes are live.
     With a judge's folder, have the judge read one line, and note the folder only when it answers."""
     home = Path.home()
@@ -1045,11 +1045,31 @@ def for_project(finding: str) -> bool:
     return any(part in finding for part in PROJECT_SIDE)
 
 
+FILES_ONLY = "Read,Glob,Grep,Edit,Write"  # all an agent miki starts may do: find, read and write files
+AGENTS = {  # the agents miki can start with one request. Cortex Code takes every word after --allowed as a tool, so the request goes first
+    "claude": lambda sentence: ["claude", "-p", sentence, "--permission-mode", "acceptEdits", "--allowedTools", FILES_ONLY],
+    "cortex": lambda sentence: ["cortex", "exec", sentence, "--allowed", FILES_ONLY],
+}
+
+
+def starts(sentence: str) -> list[str] | None:
+    """The command that starts the agent with one request. MIKI_AGENT picks it: `claude` or `cortex` by
+    name, or any other command, which gets the request as its last word. Without it, the first of the
+    two that this machine has. None when it has neither."""
+    custom = os.environ.get("MIKI_AGENT", "").strip()
+    if custom in AGENTS:
+        return AGENTS[custom](sentence)
+    if custom:
+        return [*shlex.split(custom), sentence]
+    return next((command(sentence) for name, command in AGENTS.items() if shutil.which(name)), None)
+
+
 def agent(main: Path, sentence: str, must: str = "wiki/index.md") -> bool:
     """Start the agent in a repo with one request. It finished if it exits clean and `must` is there."""
-    custom = os.environ.get("MIKI_AGENT")
-    command = [*shlex.split(custom), sentence] if custom else [
-        "claude", "-p", sentence, "--permission-mode", "acceptEdits", "--allowedTools", "Read,Glob,Grep,Edit,Write"]  # fmt: skip
+    command = starts(sentence)
+    if command is None:
+        print("There is no agent to start: this machine has neither `claude` nor `cortex`, and MIKI_AGENT names no command.")
+        return False
     done = subprocess.run(command, cwd=main)
     if done.returncode or not (main / must).is_file():
         print("The agent did not finish. Nothing was committed.")

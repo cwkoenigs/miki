@@ -1,9 +1,11 @@
 """Fast tests: miki with a stand-in agent, on two tiny projects. No model is called. Run: make test"""
 
 import json
+import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 from area import TESTS, Area
 
@@ -387,6 +389,46 @@ class Ingest(MikiTest):
         done = self.area.miki("ingest", str(self.main), MIKI_AGENT="false")
         self.assertEqual(done.returncode, 1)
         self.assertEqual(self.area.head(self.main), before)
+
+    def machine(self, *agents: str) -> str:
+        """A PATH that has only these agents: each a stand-in that writes down how it was started, then fails."""
+        bin = self.area.root / "bin"
+        bin.mkdir(exist_ok=True)
+        for name in agents:
+            (bin / name).write_text(f'#!/bin/sh\nprintf "%s\\n" {name} "$@" > "{self.area.root}/started.txt"\nexit 1\n', encoding="utf-8")
+            (bin / name).chmod(0o755)
+        rest = [d for d in os.environ["PATH"].split(os.pathsep) if d and not any((Path(d) / a).exists() for a in ("claude", "cortex"))]
+        return os.pathsep.join([str(bin), *rest])
+
+    def started(self) -> list:
+        return (self.area.root / "started.txt").read_text(encoding="utf-8").splitlines()
+
+    def test_with_no_agent_named_claude_code_is_started_and_held_to_files(self):
+        self.area.start()
+        self.area.miki("ingest", str(self.main), MIKI_AGENT="", PATH=self.machine("claude", "cortex"))
+        started = self.started()
+        self.assertEqual(started[:2] + started[3:], ["claude", "-p", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Glob,Grep,Edit,Write"])
+        self.assertTrue(started[2].startswith("Ingest. Follow AGENTS.md."), started[2])
+
+    def test_where_only_cortex_code_is_installed_it_is_started_with_the_request_first(self):
+        self.area.start()
+        before = self.area.head(self.main)
+        done = self.area.miki("ingest", str(self.main), MIKI_AGENT="", PATH=self.machine("cortex"))
+        started = self.started()
+        self.assertEqual(started[:2] + started[3:], ["cortex", "exec", "--allowed", "Read,Glob,Grep,Edit,Write"])  # --allowed takes every word after it
+        self.assertTrue(started[2].startswith("Ingest. Follow AGENTS.md."), started[2])
+        self.assertEqual((done.returncode, self.area.head(self.main)), (1, before))  # the stand-in fails, so nothing is committed
+
+    def test_cortex_code_can_be_named_where_both_are_installed(self):
+        self.area.start()
+        self.area.miki("ingest", str(self.main), MIKI_AGENT="cortex", PATH=self.machine("claude", "cortex"))
+        self.assertEqual(self.started()[:2], ["cortex", "exec"])
+
+    def test_a_machine_with_no_agent_is_told_so(self):
+        self.area.start()
+        done = self.area.miki("ingest", str(self.main), MIKI_AGENT="", PATH=self.machine())
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("There is no agent to start", done.stdout)
 
 
 class CheckAndLog(MikiTest):

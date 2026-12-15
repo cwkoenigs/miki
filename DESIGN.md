@@ -152,7 +152,8 @@ miki
 
 Four helpers carry every write: `git` runs git in a repo, `put` writes a file only when it differs,
 `commit` commits named paths only, and `agent` starts a model with one sentence and says whether it
-finished.
+finished. `starts` picks the command for it: Claude Code, or Cortex Code where there is no `claude`,
+or what `MIKI_AGENT` names.
 
 ## Where everything lives
 
