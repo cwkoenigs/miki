@@ -121,6 +121,7 @@ miki
 │   ├── digest                       a hash of every file in raw/
 │   ├── compare                      with what the last ingest read: the files that wait
 │   └── write_open                   wiki/status.md, from each project's status page
+│       └── still_open               without each line that names what the docs dropped
 ├── check MAIN                       compare the wiki with its sources, both ways
 │   ├── a page                       states what its source does not, or cites a file that is gone
 │   ├── a source                     states what no page does: the agent left it out

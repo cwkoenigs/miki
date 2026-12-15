@@ -240,6 +240,33 @@ class Status(MikiTest):
         self.ingest()
         self.assertEqual(self.area.state(), before)
 
+    def test_a_line_about_what_the_docs_dropped_is_not_shown(self):
+        notes = self.alpha / "docs" / "notes"
+        notes.mkdir(exist_ok=True)
+        (notes / "quirk.md").write_text("# Finding F-77\n\n`col_9` is zero before 2026-06-01.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "A finding")
+        self.area.start()
+        self.ingest()
+        self.leave_open("\n## Waiting on Dana\n\n- Is F-77 right, or the wiki? Asked 2026-12-13.\n"
+                        "\n## Next\n\n- Check Q-42, asked 2026-12-13.\n")
+        self.ingest()
+        self.assertIn("- Is F-77 right, or the wiki? Asked 2026-12-13.", self.open_page())  # the docs still state F-77
+        self.area.git(self.alpha, "rm", "-q", "docs/notes/quirk.md")
+        self.area.commit(self.alpha, "Drop the finding")
+        calls = len(self.area.calls())
+        self.ingest()
+        page = self.open_page()
+        self.assertNotIn("F-77", page)
+        self.assertNotIn("Waiting on Dana", page)  # a heading with nothing left under it goes too
+        self.assertIn("### Next\n\n- Check Q-42, asked 2026-12-13.\n\n1 line is not shown: it names something no project's docs "
+                      "state any more, so it may be out of date. The project's own page still has it", page)  # fmt: skip
+        self.assertIn("Is F-77 right", (self.main / "raw" / "alpha" / "docs" / "status.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain"), "")
+        before = self.area.state()
+        self.ingest()  # again: the line stays out, and nothing changes
+        self.assertEqual(self.area.state(), before)
+        self.assertLessEqual(len(self.area.calls()) - calls, 2)  # the dropped note is ingested; the status page costs no call
+
     def test_work_that_came_after_the_page_shows(self):
         self.area.start()
         self.ingest()

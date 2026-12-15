@@ -426,10 +426,62 @@ def sync(main: Path) -> list[str]:
     return waiting
 
 
+def dropped(main: Path):
+    """Says whether a name is one the projects' docs stated once and state no more: it is in an earlier
+    commit of raw/ and nowhere in raw/ now. A status page counts neither way: it is what is being checked."""
+    now = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted((main / "raw").rglob("*"))
+                    if p.is_file() and not IS_STATUS.match(p.relative_to(main).as_posix()))  # fmt: skip
+
+    @functools.lru_cache(maxsize=None)
+    def gone(name: str) -> bool:
+        return name not in now and bool(git(main, "log", "-1", "--format=%h", f"-S{name}", "--", "raw",
+                                            ":(exclude,glob)raw/*/docs/status.md").stdout.strip())  # fmt: skip
+
+    return gone
+
+
+def still_open(lines: list[str], gone) -> tuple[list[str], int]:
+    """A status page's lines without each item that names an id or a file the projects' docs dropped, and
+    how many were left out. A name here has a letter and a digit, so a date or a count is not one. A
+    heading left with nothing under it goes too."""
+    kept: list[str] = []
+    item: list[str] = []
+    hidden = 0
+
+    def close() -> None:
+        nonlocal hidden
+        names = {w for w in specifics(" ".join(item)) if re.search(r"[A-Za-z]", w) and re.search(r"\d", w)}
+        if item and any(gone(name) for name in sorted(names)):
+            hidden += 1
+        else:
+            kept.extend(item)
+        item.clear()
+
+    for line in lines:
+        if re.match(r"\s*[-*+] ", line):
+            close()
+            item.append(line)
+        elif item and line.strip() and not line.startswith("#"):
+            item.append(line)
+        else:
+            close()
+            kept.append(line)
+    close()
+    if not hidden:
+        return lines, 0
+    out: list[str] = []
+    for n, line in enumerate(kept):
+        after = next((later for later in kept[n + 1 :] if later.strip()), "#")
+        if not (line.startswith("#") and after.startswith("#")) and (line.strip() or (out and out[-1].strip())):
+            out.append(line)
+    return out, hidden
+
+
 def write_open(main: Path, data: dict) -> None:
     """wiki/status.md, from each project's docs/status.md in raw/ alone: what is open in every project, and
-    how much work came after the page was last changed, so a page nobody kept up shows."""
-    parts = []
+    how much work came after the page was last changed, so a page nobody kept up shows. A line that names
+    what the projects' docs dropped is not shown: the page says how many, and the project still has them."""
+    parts, gone = [], dropped(main)
     for name in sorted(data["projects"]):
         held = next((p for p in sorted((main / "raw" / name / "docs").glob("*")) if IS_STATUS.match(p.relative_to(main).as_posix())), None)
         if held is None:
@@ -437,6 +489,11 @@ def write_open(main: Path, data: dict) -> None:
             continue
         lines = held.read_text(encoding="utf-8", errors="replace").splitlines()
         first = next((n for n, line in enumerate(lines) if line.startswith("## ")), len(lines))
+        shown, hidden = still_open(lines[first:], gone)
+        lines = lines[:first] + shown
+        left = (f"{hidden} line{' is' if hidden == 1 else 's are'} not shown: {'it names' if hidden == 1 else 'they name'} "
+                f"something no project's docs state any more, so {'it' if hidden == 1 else 'they'} may be out of date. "
+                f"The project's own page still has {'it' if hidden == 1 else 'them'}, for its next session to check.") if hidden else ""  # fmt: skip
         there = f"../raw/{name}/docs/"  # a link in the project's page, from this one
         body = LINK_START.sub(lambda m: m.group(0) if re.match(r"[a-z][a-z0-9+.-]*:|/|#", m.group(2), re.IGNORECASE)
                               else m.group(1) + there + m.group(2),
@@ -446,7 +503,8 @@ def write_open(main: Path, data: dict) -> None:
         after = int(git(project, "rev-list", "--count", f"{last[0]}..HEAD", "--", ".", ":(exclude)docs").stdout.strip() or 0) if len(last) == 2 else 0
         age = (f", last changed {last[1]}." if len(last) == 2 else ". Its age is not known: the project is not on a branch that has it.") + (
             f" {after} commit{'' if after == 1 else 's'} outside `docs/` came after it." if after else "")
-        parts.append(f"## {name}\n\n[{path}]({there}{held.name}){age}\n\n{body or 'Nothing is open.'}\n")
+        parts.append(f"## {name}\n\n[{path}]({there}{held.name}){age}\n\n{body or left or 'Nothing is open.'}\n"
+                     + (f"\n{left}\n" if body and left else ""))  # fmt: skip
     put(main / OPEN, "# Status\n\nWhat is open in every project, written by miki from each project's "
                      f"`{STATUS}`. Do not edit this page: change the line in its project.\n\n" + "\n".join(parts))
 
