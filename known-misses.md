@@ -1,6 +1,6 @@
 # Known misses
 
-Mistakes the challenge caught in miki-kit, and the rule that fixed each one. The rules were taken back out on 2026-12-10: the self-healing step has to catch these on its own. Each miss is a case it must pass.
+Mistakes the challenge caught in miki, and the rule that fixed each one. The rules were taken back out on 2026-12-10: the self-healing step has to catch these on its own. Each miss is a case it must pass.
 
 ## 1. A changed fact got a made-up id
 

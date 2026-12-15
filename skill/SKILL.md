@@ -15,7 +15,7 @@ Follow it.
 ## Before anything
 
 - `miki` is a command on the PATH. If it is not found, stop and tell the user to run
-  `./miki install <the wiki repo>` from the miki-kit folder.
+  `./miki install <the wiki repo>` from the miki folder.
 - The team wiki's folder is the one line in `~/.miki`. Below it is written `WIKI`. Read the file;
   do not guess the folder.
 - Say how long a step takes before you start it, when this skill gives a time.
@@ -119,7 +119,7 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
    still calls the old name, tell the user: the code is what is broken.
 3. **Settle what the judge printed.** Run `miki settle .` About a minute or two, one agent call:
    the project's agent reads every flag with its lines and writes each thing under `## Uses` or
-   under `## Not used` with its reason. The rules it follows are `settle.md` in the miki-kit
+   under `## Not used` with its reason. The rules it follows are `settle.md` in the miki
    folder; they are the only copy. It prints how each thing was settled. miki commits the change
    alone, unless the repo takes changes by pull request and you are on a branch its remote has,
    or the page had changes of its own.

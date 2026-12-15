@@ -1,9 +1,9 @@
-# miki-kit
+# miki
 
 One wiki for all your projects, curated from the `docs/` folder each project already has.
 
 ```text
-miki-kit/
+miki/
 ├── miki              the command: init, install, new, add, index, settle, sync, check, ingest
 ├── skill/SKILL.md    miki's skill: tells an agent which command to run for what it was asked
 ├── judge.py          runs the trained judge that checks a project's Uses list; needs torch, and miki does not
@@ -57,6 +57,31 @@ my-project/docs/   →   wiki/raw/my-project/   →   wiki/wiki/   →   every p
 - After the agent call, `miki ingest` checks its own work with no agent: every name in code font and every word with a digit in it, such as an id or a date, that a page states has to be in the source the page names. It also checks that `wiki/index.md` links each project's home page, `raw/<project>/docs/wiki.md`, so the index leads into every project's own docs, that it links `wiki/status.md`, and that a thing two or more pointers list under `## Uses` has a topic page that cites each of those projects, that every file in a project's `docs/notes/` is cited by some page, and that a page citing a replaced decision also cites the one that replaced it. It checks the ADRs too: one with no status it can read, two with one number, a `Supersedes:` naming no ADR or going round in a circle, a replaced decision still marked accepted, and a project that uses what a `team` decision rules out. Those are for the project to fix, so they are logged, and no agent is called for them. When a page is wrong, cites a file that is gone, a used thing has no page, or a note is cited nowhere, one more agent call repairs it. `miki check` prints the findings.
 - `findings.jsonl` logs one line for each wrong page, with whether the repair fixed it, and one line for each ingest naming the files with something the agent left out, which costs no call, and one line for each ADR finding a project has to fix. The log is the evidence for deciding later whether miki should learn from its fixes.
 
+## Start from nothing
+
+On a machine with only a `dev` folder. It needs git, Python 3 and one agent that is signed in: Claude Code (`claude`) or Cortex Code (`cortex`).
+
+```bash
+cd ~/dev
+git clone https://github.com/cwkoenigs/miki.git   # the tool: the only thing you clone
+cd miki
+./miki init ../miki-wiki                          # miki makes the wiki: its rules, an empty front page, no projects
+./miki install ../miki-wiki                       # miki on the PATH, its skill for the agent, the wiki noted in ~/.miki
+miki new ../miki-wiki ../my-tool plain "What it does and for whom"   # a new project. For a repo you have: miki add ../miki-wiki ../that-repo
+miki ingest ../miki-wiki                          # write the wiki's pages from every connected project
+```
+
+```text
+dev/
+├── miki/         cloned: the tool
+├── miki-wiki/    made by miki init: the wiki
+└── my-tool/      made by miki new: a project, with its docs pages
+```
+
+- `miki install` makes `~/.local/bin/miki` a link to the clone. That folder has to be on the PATH, and the clone has to stay where it is.
+- A new wiki has no templates, so the type of a new project is `plain`: a README and the docs pages. For another type, add a folder `templates/<type>/` to the wiki repo.
+- The judge does not come with the clone. Without one every command runs, and `miki index` leaves out its check of `## Uses`. With one, `miki install` takes its folder as a second word.
+
 ## Use it
 
 ```bash
@@ -82,4 +107,4 @@ make e2e    # about a minute, a few calls to Haiku
 
 - **`make test`** runs miki on the two projects in `tests/fixtures/`, copied into a temporary folder, with a stand-in agent set through `MIKI_AGENT`. It checks that sync copies only committed docs and prose, that one ingest makes one call, that running again changes nothing and starts no agent, that a wrong page is repaired and logged, that a used thing with no page is found and repaired, that a note no page cites is found and repaired, that what the agent left out is logged without a call, and that decisions are read as declared: the decisions page, a page citing a replaced decision, each broken ADR found once, and a `team` decision ruling out what a project uses. It checks `miki install` in a stand-in home folder, and that `miki index` prints what is out of place until it is moved. It checks `miki new`: a repo is made from a template with its names filled in and comes out connected with no agent call, `plain` needs no template, a new project gets the template for a decision while one a project already has is left alone, and an unknown type or a folder that is there changes nothing. It checks the status page: `miki add` starts it and leads Claude Code to it, a page the project already keeps is left alone, a line left open reaches `wiki/status.md` with no agent call and with its links still working, and work that came after the page shows. It also runs `miki index` on a project shaped like a real one, with folders miki has no name for, a decision template numbered 000 and status written inline as `**Status:** Accepted`: every file is listed, a new file joins the list, a broken link is printed, and the wiki reads those statuses. It checks the judge's part of `miki index` with a stand-in judge, `tests/fake_judge.py`, so no model is loaded: a thing the code uses and the list leaves out is printed with its lines, a line under `## Uses` or `## Not used` settles it, `## Not used` needs a reason, only the strongest five are printed, what other projects use is looked for, a file git ignores is not read, the rest of the report runs with no judge, and `miki install` notes only a judge that answers.
 - **`make e2e`** runs the same projects with Claude Code on Haiku: ingest, run again, change a fact. It needs `claude` signed in, and runs only when asked.
-- **Comparing miki-kit with other wiki kits** is the job of `../wiki-challenge`, a neutral test that runs every kit on the same sample projects.
+- **Comparing miki with other wiki kits** is the job of `../wiki-challenge`, a neutral test that runs every kit on the same sample projects.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""miki-kit: one wiki curated from what every project already writes down.
+"""miki: one wiki curated from what every project already writes down.
 
     miki init MAIN            make the wiki repo
     miki install MAIN [JUDGE] on this machine: put miki on the PATH, give the agents miki's skill, and
