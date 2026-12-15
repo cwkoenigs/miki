@@ -503,6 +503,22 @@ class Index(MikiTest):
         self.assertIn("### journal\n\n- [Day 1](journal/day-1.md)", home)
         self.assertEqual(home.count("<!-- miki:pages:start -->"), 1)
 
+    def test_a_link_that_names_what_its_page_dropped_gets_the_pages_title(self):
+        notes = self.fleet / "docs" / "notes"
+        notes.mkdir()
+        (notes / "orders.md").write_text("# Finding F-901\n\n`col_1` is zero before 2026-06-01.\n", encoding="utf-8")
+        self.home.write_text("# fleet\n\nRuns the jobs.\n\n## Key docs\n\n- [Finding F-001](notes/orders.md)\n"
+                             "- [How `col_1` was checked](notes/orders.md)\n- [The runners](runners.md)\n", encoding="utf-8")
+        done = self.area.miki("index", str(self.fleet))
+        home = self.home.read_text(encoding="utf-8")
+        self.assertIn("- [Finding F-901](notes/orders.md)\n- [How `col_1` was checked](notes/orders.md)\n- [The runners](runners.md)\n", home)
+        self.assertNotIn("F-001", home)
+        self.assertIn('fleet: docs/wiki.md called notes/orders.md "Finding F-001", which that page does not say.', done.stdout)
+        before = home
+        again = self.area.miki("index", str(self.fleet))  # again: nothing changes, nothing is said
+        self.assertEqual(self.home.read_text(encoding="utf-8"), before)
+        self.assertNotIn("called", again.stdout)
+
     def test_ingest_keeps_the_home_page_and_commits_it_alone(self):
         self.area.git(self.fleet, "init", "-q", "-b", "main")
         self.area.commit(self.fleet, "Start")

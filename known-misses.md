@@ -19,3 +19,10 @@ Mistakes the challenge caught in miki-kit, and the rule that fixed each one. The
 - **Seen:** 2026-12-10, `full miki-kit --n 5`, step 2.
 - **What happened:** p004 states a fact in its `README.md` (`R-004`: `orders` is partitioned by `order_date`). `miki sync` copies only `docs/`, so the agent never read it, and the newcomer never learned it.
 - **Rule that would fix it:** none yet. This is not a curation mistake but a blind spot: no rule for the agent helps when the source is never copied.
+
+## 4. An id a project dropped stayed in the wiki
+
+- **Seen:** 2026-12-15, `upkeep miki-kit --n 10`, rounds 2 and 9.
+- **What happened:** a project's note changed its id (`F-005` became `F-909`). The project's home page kept the old id in a link under `## Key docs`, so the wiki wrote both ids. The project's agent also wrote status lines asking which id was right, because the wiki, which it had not been copied to yet, still had the old one. Those lines stayed on `wiki/status.md` after the wiki caught up.
+- **What fixed it:** two things. `miki index` now gives such a link its page's title, with no agent. And the block in each project's `AGENTS.md` says a fact is kept in one doc, the home page and the wiki only repeat it, and when they differ the doc is right and no status line is written.
+- **Also fixed, in the challenge:** its sample projects disagreed with themselves in three places, and agents were right to flag each. See wiki-challenge commit "Make the sample projects agree with themselves".

@@ -89,6 +89,7 @@ miki
 │   │   └── a log or a status page that is missing
 │   ├── index                        the home page
 │   │   ├── list                     every file in docs/ under its folder
+│   │   ├── titled                   a link above the list that names what its page dropped gets the page's title
 │   │   ├── put                      the Pages list, between its two markers
 │   │   └── follow                   each link, and return those that lead nowhere
 │   ├── of_others                    each command of another project that project no longer has

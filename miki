@@ -70,6 +70,7 @@ BLANK = ("# Status\n\nWhat is open right now, one line each. The Shared knowledg
 PAGES = ("<!-- miki:pages:start -->", "<!-- miki:pages:end -->")  # the list of pages on the home page: written by miki
 LINK = re.compile(r"\]\(\s*<?([^)\s>]+)>?[^)]*\)")  # where a markdown link leads
 LINK_START = re.compile(r"(\]\(\s*<?)([^)\s>]+)")  # a markdown link, up to the end of where it leads
+WORDED = re.compile(r"\[([^\]\n]*)(\]\(\s*<?([^)\s>#?]+)[^)]*\))")  # a markdown link: its words, then the file it leads to
 GAP = "\x00"  # where a <placeholder> or a tag was
 NOTE = re.compile(r"raw/[^/]+/docs/notes/.+")  # a project's note: a fact the code does not show
 CITED = re.compile(r"raw/[^\s()\[\]`'\",;<>]+")  # a source, as a wiki page names it
@@ -280,7 +281,9 @@ def add(main: Path, project: Path, by_pull_request: bool = False) -> None:
 def index(project: Path, only: set[str] | None = None) -> list[str]:
     """Make a project's docs/ a wiki: write the list of pages on its home page, docs/wiki.md, with
     every file in docs/ as a link under its folder, and a decision with its status. What the project's
-    agent wrote on the page is kept. With `only`, list just those files, by their path in the project.
+    agent wrote on the page is kept, but for one thing: a link there whose words name an id, a number,
+    a date or a name in code font that its page does not state gets the page's title, so the home page
+    cannot keep a fact its page dropped. With `only`, list just those files, by their path in the project.
     Returns each link in docs/ that leads nowhere."""
     docs, home = project / "docs", project / POINTER
     files = sorted((p for p in docs.rglob("*") if p.is_file() and p != home
@@ -289,9 +292,11 @@ def index(project: Path, only: set[str] | None = None) -> list[str]:
                    key=lambda p: (p.relative_to(project).as_posix().lower() != STATUS, p))  # what is open comes first
     texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in files if p.suffix in PROSE}
     groups: dict[str, list[str]] = {}
+    titles: dict[str, str] = {}
     for path in files:
         rel, lines = path.relative_to(docs), texts.get(path, "").splitlines()
         title = next((line[2:].strip() for line in lines if line.startswith("# ")), rel.name)
+        titles[rel.as_posix()] = title.replace("[", "(").replace("]", ")")
         decided = rel.parts[0] == "adr" and (number := re.match(r"\d+", rel.name)) and int(number.group()) and status_of(lines)
         groups.setdefault(rel.parent.as_posix(), []).append(
             f"- [{title.replace('[', '(').replace(']', ')')}]({rel.as_posix().replace(' ', '%20')})"
@@ -301,6 +306,19 @@ def index(project: Path, only: set[str] | None = None) -> list[str]:
         listed += ["", *([f"### {folder}", ""] if folder != "." else []), *groups[folder]]
     block = "\n".join([*listed, PAGES[1]]) + "\n"
     text = home.read_text(encoding="utf-8") if home.is_file() else f"# {project.name}\n"
+
+    def titled(link: re.Match) -> str:
+        """A link the agent wrote, with the page's title when its words state what the page does not."""
+        rel = os.path.normpath(link.group(3).replace("%20", " "))
+        page = texts.get(docs / rel, "").lower()
+        if rel not in titles or docs / rel not in texts or all(word.lower() in page for word in specifics(link.group(1))):
+            return link.group(0)
+        print(f"{project.name}: {POINTER} called {rel} \"{link.group(1)}\", which that page does not say. "
+              f"The link has the page's title now: \"{titles[rel]}\".")
+        return f"[{titles[rel]}{link.group(2)}"
+
+    own = text.index(PAGES[0]) if PAGES[0] in text else len(text)  # above the list is what the agent wrote
+    text = WORDED.sub(titled, text[:own]) + text[own:]
     if PAGES[0] in text and PAGES[1] in text:
         text = text[: text.index(PAGES[0])] + block + text[text.index(PAGES[1]) + len(PAGES[1]) + 1 :]
     else:
