@@ -22,9 +22,9 @@ class MikiTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.area.close()
 
-    def ingest(self, **env: str):
+    def ingest(self, code: int = 0, **env: str):
         done = self.area.miki("ingest", str(self.main), **env)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
         return done
 
 
@@ -748,7 +748,8 @@ class Decisions(MikiTest):
     def test_the_decisions_page_shows_what_replaced_a_decision(self):
         self.area.start()
         self.replace_the_first(mark_old=True)
-        self.ingest()
+        done = self.ingest(1)  # the page still cites only the old decision: the wiki is committed and not published
+        self.assertIn("1 page(s) are still wrong, so the wiki is not published: wiki/alpha.md cites", done.stdout)
         page = (self.main / "wiki" / "decisions.md").read_text(encoding="utf-8")
         self.assertIn(f"| alpha/ADR-001 | 1. Read orders through a view | superseded | alpha/ADR-002 | {self.OLD} |", page)
         self.assertIn("| alpha/ADR-002 | 2. Read orders from the table | accepted |  |", page)
@@ -760,13 +761,13 @@ class Decisions(MikiTest):
     def test_a_replaced_decision_still_accepted_is_left_to_its_project(self):
         self.area.start()
         self.replace_the_first(mark_old=False)
-        self.ingest()
+        self.ingest(1)
         finding = f"{self.OLD} is replaced by alpha/ADR-002, but its status is accepted"
         self.assertIn(finding, self.area.miki("check", str(self.main)).stdout)
         self.assertFalse([c for c in self.area.calls() if finding in c])  # the wiki cannot fix a project's file
         self.assertIn({"date": self.area.log()[-1]["date"], "finding": finding, "kind": "project"}, self.area.log())
         calls = len(self.area.calls())
-        self.ingest()  # settled: not asked again
+        self.ingest(1)  # settled: not asked again
         self.assertEqual(len(self.area.calls()), calls)
 
     def test_each_broken_declaration_is_one_finding(self):
@@ -1082,7 +1083,7 @@ class Settle(Shop):
         before = self.area.head(self.shop)
         done = self.settle(FAKE_STRAY="1")
         self.assertEqual(done.returncode, 1)
-        self.assertIn("The agent also changed stray.txt, which it may not. Nothing was committed.", done.stdout)
+        self.assertIn("The agent also changed stray.txt, which it may not. Nothing was committed, and each was put back as it was.", done.stdout)
         self.assertEqual(self.area.head(self.shop), before)
 
     def test_an_ingest_commits_the_log_in_the_wiki(self):
@@ -1121,7 +1122,7 @@ class FailSafe(Shop):
         before = self.area.head(self.main)
         done = self.area.miki("ingest", str(self.main), FAKE_EDIT_RAW="1")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("which it may not. Nothing was committed.", done.stdout)
+        self.assertIn("which it may not. Nothing was committed, and each was put back as it was.", done.stdout)
         self.assertEqual(self.area.head(self.main), before)
         self.assertNotIn("Edited by the agent", "".join(p.read_text(encoding="utf-8") for p in (self.main / "raw").rglob("*.md")))
 
@@ -1211,6 +1212,245 @@ class FailSafe(Shop):
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn(f"`{word}0`", done.stdout)
 
+
+class SecondReview(Shop):
+    """Each case here is one a second outside review found open: a hole in a check, or a write that was not safe."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.area.git(self.shop, "init", "-q", "-b", "main")
+        self.area.commit(self.shop, "Start")
+
+    def repo(self, name: str, files: dict) -> Path:
+        repo = self.area.root / name
+        for rel, text in files.items():
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / rel).write_text(text, encoding="utf-8")
+        self.area.git(repo, "init", "-q", "-b", "main")
+        self.area.commit(repo, "Start")
+        return repo
+
+    def test_a_name_that_is_docs_in_any_case_or_leads_outside_is_refused(self):
+        self.area.start()
+        docs = self.repo("Docs", {"README.md": "# Docs\n"})
+        self.assertNotEqual(self.area.miki("add", str(self.main), str(docs)).returncode, 0)
+        data = json.loads((self.main / "miki.json").read_text(encoding="utf-8"))
+        self.assertNotIn("Docs", data["projects"])
+        data["projects"]["../escape"] = data["projects"]["alpha"]
+        (self.main / "miki.json").write_text(json.dumps(data), encoding="utf-8")
+        done = self.area.miki("sync", str(self.main))
+        self.assertIn("miki.json has a project", done.stdout)
+        self.assertFalse((self.main / "escape").exists())
+
+    def test_a_linked_agents_file_is_never_written_through(self):
+        self.area.start()
+        outside = self.area.root / "outside.md"
+        outside.write_text("Someone else's file.\n", encoding="utf-8")
+        gamma = self.repo("gamma", {"README.md": "# gamma\n"})
+        (gamma / "AGENTS.md").symlink_to(outside)
+        self.area.commit(gamma, "Link the rules")
+        self.assertNotEqual(self.area.miki("add", str(self.main), str(gamma)).returncode, 0)
+        self.assertEqual(outside.read_text(encoding="utf-8"), "Someone else's file.\n")
+
+    def test_a_folder_that_is_not_a_wiki_is_left_alone(self):
+        folder = self.area.root / "not-a-wiki"
+        folder.mkdir()
+        for command in ("ingest", "sync", "check"):
+            done = self.area.miki(command, str(folder))
+            self.assertNotEqual(done.returncode, 0, command)
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_a_template_name_that_leads_outside_is_refused(self):
+        self.area.start()
+        for kind in (".", "..", "python-cli/.."):
+            target = self.area.root / f"made-{len(kind)}"
+            done = self.area.miki("new", str(self.main), str(target), kind, "")
+            self.assertNotEqual(done.returncode, 0, kind)
+            self.assertFalse(target.exists(), kind)
+
+    def test_a_file_the_agent_overwrote_is_put_back_as_the_person_left_it(self):
+        self.connect(self.area.root / "team-wiki")
+        (self.shop / "app.py").write_text("import slack\n# being edited\n", encoding="utf-8")
+        done = self.area.miki("settle", str(self.shop), MIKI_JUDGE=str(self.judge), HOME=str(self.home), FAKE_STRAY="app.py")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual((self.shop / "app.py").read_text(encoding="utf-8"), "import slack\n# being edited\n")
+        self.assertFalse((self.shop / "stray.txt").exists())
+
+    def test_an_ingest_commits_only_what_miki_and_the_agent_wrote(self):
+        self.area.start()
+        (self.main / "wiki" / "draft.txt").write_text("A person's draft.\n", encoding="utf-8")
+        self.ingest()
+        self.assertNotIn("wiki/draft.txt", self.area.git(self.main, "ls-files").split())
+
+    def test_an_ingest_git_refuses_records_nothing_as_read(self):
+        self.area.start()
+        before = (self.main / "miki.json").read_text(encoding="utf-8")
+        hook = self.main / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        self.assertNotEqual(self.area.miki("ingest", str(self.main)).returncode, 0)
+        self.assertEqual((self.main / "miki.json").read_text(encoding="utf-8"), before)
+
+    def test_a_description_that_fails_or_leaves_out_what_the_code_uses_fails_add(self):
+        self.area.start()
+        gamma = self.repo("gamma", {"README.md": "# gamma\n", "load.py": "import snowflake.connector\n"})
+        done = self.area.miki("add", str(self.main), str(gamma))  # the stand-in writes `## Uses` with nothing under it
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("does not list Snowflake", done.stdout)
+        self.assertNotIn("A stand-in project.", self.area.git(gamma, "show", "HEAD:docs/wiki.md"))
+        delta = self.repo("delta", {"README.md": "# delta\n"})
+        self.assertEqual(self.area.miki("add", str(self.main), str(delta), MIKI_AGENT="false").returncode, 1)
+
+    def forget_slack(self) -> None:
+        """The shop's one decision no longer names Slack, so a Slack the agent puts under `## Uses` needs one."""
+        adr = self.shop / "docs" / "adr" / "001-what-the-shop-runs-on.md"
+        adr.write_text(adr.read_text(encoding="utf-8").replace("alerts by Slack, ", ""), encoding="utf-8")
+        self.area.commit(self.shop, "No Slack")
+
+    def test_settle_commits_nothing_the_check_still_rejects(self):
+        self.connect(self.area.root / "team-wiki")
+        self.forget_slack()
+        before = self.area.head(self.shop)
+        done = self.area.miki("settle", str(self.shop), MIKI_JUDGE=str(self.judge), HOME=str(self.home), FAKE_NO_DECISION="1")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("no decision in docs/adr/ names it", done.stdout)
+        self.assertEqual(self.area.head(self.shop), before)
+
+    def test_a_decision_not_yet_committed_does_not_count_for_a_commit(self):
+        self.connect(self.area.root / "team-wiki")
+        self.forget_slack()
+        draft = self.shop / "docs" / "adr" / "002-a-draft.md"
+        draft.write_text("# 2. A draft\n\n## Status\n\nproposed\n\nSlack sends the alerts.\n", encoding="utf-8")  # the person's
+        before = self.area.head(self.shop)
+        done = self.area.miki("settle", str(self.shop), MIKI_JUDGE=str(self.judge), HOME=str(self.home), FAKE_NO_DECISION="1")
+        self.assertIn("lists Slack under `## Uses`, and no decision in docs/adr/ names it", done.stdout)
+        self.assertEqual(self.area.head(self.shop), before)
+
+    def test_a_reason_under_not_used_names_the_file_itself(self):
+        (self.shop / "post.py").write_text("import slack_sdk\n", encoding="utf-8")
+        self.say("\n## Not used\n\n- Slack — sample code in tests/post.py\n")
+        self.assertIn("has Slack under `## Not used`, and the code uses it for certain: post.py:1", self.index().stdout)
+
+    def test_a_passing_mention_under_uses_does_not_settle_certain_use(self):
+        (self.shop / "post.py").write_text("import slack_sdk\n", encoding="utf-8")
+        self.say("- GitLab — we moved here from Slack\n")
+        self.assertIn("does not list Slack", self.index(MIKI_JUDGE="").stdout)
+
+    def test_a_requirements_file_counts_and_a_comment_at_the_end_does_not(self):
+        (self.shop / "requirements.txt").write_text("snowflake-connector-python==3.12\n", encoding="utf-8")
+        (self.shop / "pay.py").write_text("enabled = False  # import stripe later\n", encoding="utf-8")
+        home = self.shop / "docs" / "wiki.md"
+        home.write_text(home.read_text(encoding="utf-8").replace("- Snowflake — the orders\n", ""), encoding="utf-8")
+        out = self.index(MIKI_JUDGE="").stdout
+        self.assertIn("does not list Snowflake", out)
+        self.assertNotIn("Stripe", out)
+
+    def test_a_number_on_a_page_is_checked_as_a_whole_word_both_ways(self):
+        self.area.start()
+        note = self.alpha / "docs" / "notes" / "orders.md"
+        note.write_text(note.read_text(encoding="utf-8").replace("F-1", "F-10"), encoding="utf-8")
+        self.area.commit(self.alpha, "A longer id")
+        self.ingest()
+        page = self.main / "wiki" / "alpha.md"
+        page.write_text(page.read_text(encoding="utf-8") + "\n- `F-1` is the id. (raw/alpha/docs/notes/orders.md)\n", encoding="utf-8")
+        self.assertIn("`F-1`", self.area.miki("check", str(self.main)).stdout)
+
+    def test_a_fact_a_page_dropped_stays_a_finding(self):
+        self.area.start()
+        self.ingest()
+        page = self.main / "wiki" / "alpha.md"
+        page.write_text("".join(line for line in page.read_text(encoding="utf-8").splitlines(True) if "F-1" not in line), encoding="utf-8")
+        done = self.area.miki("check", str(self.main))
+        self.assertIn("`F-1`, which the wiki stated before and does not now", done.stdout)
+
+    def test_miki_s_own_pages_are_checked_too(self):
+        self.area.start()
+        self.ingest()
+        (self.main / "wiki" / "decisions.md").write_text("# Decisions\n\nNone.\n", encoding="utf-8")
+        (self.main / "wiki" / "projects" / "alpha.md").unlink()
+        found = self.area.miki("check", str(self.main)).stdout
+        self.assertIn("wiki/decisions.md is not what miki writes from raw/", found)
+        self.assertIn("wiki/projects/alpha.md is missing", found)
+
+    def test_a_team_rule_out_reaches_an_everyday_tool_s_other_names(self):
+        wiki = self.area.root / "team-wiki"
+        self.connect(wiki)
+        rule = wiki / "raw" / "team" / "docs" / "adr" / "001-no-pipx.md"
+        rule.parent.mkdir(parents=True)
+        rule.write_text("# 1. No pipx\n\n## Status\n\naccepted\n\nNot: pipx\n", encoding="utf-8")
+        self.names(["Heroku", "Slack", "Snowflake", "pipx"])
+        (self.shop / "setup.sh").write_text("pipx install ruff\npipx run black .\n", encoding="utf-8")
+        self.say("- Slack — the alerts\n")
+        self.assertIn("does not list pipx", self.index().stdout)
+
+    def test_a_team_rule_a_project_decision_replaced_no_longer_holds(self):
+        wiki = self.area.root / "team-wiki"
+        self.connect(wiki)
+        for path, text in {"raw/team/docs/adr/001-no-pixi.md": "# 1. No pixi\n\n## Status\n\naccepted\n\nNot: pixi\n",
+                           "raw/shop/docs/adr/002-pixi.md": "# 2. Pixi after all\n\n## Status\n\naccepted\n\nSupersedes: team/ADR-001\n"}.items():
+            (wiki / path).parent.mkdir(parents=True, exist_ok=True)
+            (wiki / path).write_text(text, encoding="utf-8")
+        tools = wiki / "tools.md"
+        tools.write_text("# Tools\n\n## Tools\n\n- pixi — environments\n", encoding="utf-8")
+        self.names(["Heroku", "Slack", "Snowflake", "pixi"])
+        (self.shop / "env.sh").write_text("pixi install\npixi run test\n", encoding="utf-8")
+        self.say("- Slack — the alerts\n")
+        self.assertNotIn("pixi", self.index().stdout)  # an everyday tool again: the rule out was replaced
+
+    def test_a_status_page_with_no_headings_shows_its_list(self):
+        self.area.start()
+        (self.alpha / "docs" / "status.md").write_text("# Status\n\nWhat is open.\n\n- Ship N-7.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Open work")
+        self.ingest()
+        page = (self.main / "wiki" / "status.md").read_text(encoding="utf-8")
+        part = page.split("## alpha", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("- Ship N-7.", part)
+        self.assertNotIn("What is open.", part)
+
+    def test_a_project_whose_block_leads_to_another_wiki_is_not_read(self):
+        self.area.start()
+        agents = self.alpha / "AGENTS.md"
+        agents.write_text(re.sub(r"`[^`]*index\.md`", "`../elsewhere/wiki/index.md`", agents.read_text(encoding="utf-8")), encoding="utf-8")
+        self.area.commit(self.alpha, "Move to another wiki")
+        self.assertIn("alpha: its AGENTS.md does not lead to this wiki", self.area.miki("sync", str(self.main)).stdout)
+
+    def test_a_settle_after_index_commits_its_answers(self):
+        self.connect(self.area.root / "team-wiki")
+        self.index()  # writes the list of pages and leaves it for the commit
+        done = self.area.miki("settle", str(self.shop), MIKI_JUDGE=str(self.judge), HOME=str(self.home))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.area.git(self.shop, "log", "-1", "--format=%s").strip(), "Settle what the check flagged")
+
+    def test_a_wiki_whose_remote_has_its_branch_with_no_upstream_is_pushed(self):
+        self.area.start()
+        self.area.git(self.area.root, "init", "-q", "--bare", "wiki-remote.git")
+        self.area.git(self.main, "remote", "add", "origin", str(self.area.root / "wiki-remote.git"))
+        self.area.git(self.main, "push", "-q", "origin", "main")  # no -u: no upstream
+        self.assertIn("wiki: pushed to its remote.", self.ingest().stdout)
+        self.assertEqual(self.area.git(self.area.root / "wiki-remote.git", "rev-parse", "main").strip(), self.area.head(self.main))
+
+    def test_a_project_that_cannot_be_read_is_not_called_missing_a_command(self):
+        self.area.start()
+        home = self.alpha / "docs" / "wiki.md"
+        home.write_text(home.read_text(encoding="utf-8").replace("## Uses\n", "## Uses\n\n- beta (`beta run`) — the orders\n", 1), encoding="utf-8")
+        (self.area.root / "beta").rename(self.area.root / "beta-moved")
+        out = self.area.miki("index", str(self.alpha)).stdout
+        self.assertIn("git could not read", out)
+        self.assertNotIn("which is not in beta's committed files", out)
+
+    def test_a_home_page_index_starts_is_checked_on_the_same_run(self):
+        bare = self.repo("bare", {"docs/log.md": "# Log\n", "docs/status.md": "# Status\n"})
+        first = self.area.miki("index", str(bare))
+        self.assertEqual(first.returncode, 1, first.stdout)
+        self.assertIn("docs/wiki.md has no `## Uses`", first.stdout)
+
+    def test_a_copy_the_wiki_ignores_still_reaches_its_commit(self):
+        self.area.start()
+        (self.main / ".gitignore").write_text("*.pdf\n", encoding="utf-8")
+        (self.alpha / "docs" / "spec.pdf").write_bytes(b"%PDF-1.4 not really\n")
+        self.area.commit(self.alpha, "A spec")
+        self.ingest()
+        self.assertIn("raw/alpha/docs/spec.pdf", self.area.git(self.main, "ls-files").split())
 
 if __name__ == "__main__":
     unittest.main()

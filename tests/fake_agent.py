@@ -63,7 +63,8 @@ if os.environ.get("FAKE_EDIT_RAW") and request.startswith("Ingest."):
     source.write_text(source.read_text(encoding="utf-8") + "\nEdited by the agent.\n", encoding="utf-8")
 
 wiki = Path("wiki")
-for page in wiki.glob("*.md"):
+(wiki / "projects").mkdir(exist_ok=True)
+for page in [*wiki.glob("*.md"), *(wiki / "projects").glob("*.md")]:
     if page.name not in ("index.md", "status.md"):  # status.md is miki's
         page.unlink()
 names = []
@@ -76,8 +77,12 @@ for project in sorted(p for p in Path("raw").iterdir() if p.is_dir() and p.name 
             facts.append(f"- `Z-9` is the newest id. {facts[0][facts[0].rindex('('):]}")
         (wiki / f"{project.name}.md").write_text(f"# {project.name}\n\n" + "\n".join(facts) + "\n", encoding="utf-8")
         names.append(project.name)
+every = sorted(p.name for p in Path("raw").iterdir() if p.is_dir() and p.name != "docs")
+for name in every:  # a short page for each project, leading to its own docs
+    (wiki / "projects" / f"{name}.md").write_text(f"# {name}\n\n[docs](../../raw/{name}/docs/wiki.md)\n", encoding="utf-8")
 bare = os.environ.get("FAKE_NO_DOCS_LINK") and request.startswith("Ingest.")
 homes = [] if bare else [p.name for p in sorted(Path("raw").iterdir()) if (p / "docs" / "wiki.md").is_file()]
 (wiki / "index.md").write_text("# Wiki\n\n" + "".join(f"- [{n}]({n}.md)\n" for n in names)
                                + "".join(f"- [{n}'s docs](../raw/{n}/docs/wiki.md)\n" for n in homes)
-                               + ("" if bare else "- [What is open](status.md)\n"), encoding="utf-8")
+                               + "".join(f"- [{n}](projects/{n}.md)\n" for n in every)
+                               + ("" if bare else "- [What is open](status.md)\n- [Decisions](decisions.md)\n"), encoding="utf-8")

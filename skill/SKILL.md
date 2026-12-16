@@ -125,9 +125,9 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
    under `## Not used` with its reason, and writes the decision for each thing on `## Uses` that
    has none. The rules it follows are `settle.md` in the miki
    folder; they are the only copy. It prints how each thing was settled. miki commits the change
-   alone, unless the repo takes changes by pull request and you are on a branch its remote has,
-   or the page had changes of its own.
-   - Read what it wrote: `git show` or `git diff -- docs/wiki.md docs/status.md docs/adr`. The judge is
+   alone, unless the check still finds something, the repo takes changes by pull request and you
+   are on a branch its remote has, or a file it changed had changes of its own.
+   - Read what it wrote: `git show` or `git diff -- docs/wiki.md docs/status.md docs/log.md docs/adr`. The judge is
      often wrong and the agent can be too, so check each reason against the lines. Fix a wrong
      one by hand, by the same rules.
    - What it could not tell, and each everyday tool, is a line on `docs/status.md`. Tell the user

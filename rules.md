@@ -27,9 +27,13 @@ When told to ingest, read only the files listed as changed. Read a project's hom
 After an ingest, `miki` checks what has to be exact: every name in code font, and every word with a digit in it, such as an id, a number or a date. A page must agree with the source it names. When told to repair, settle each finding and change nothing else:
 
 - **A page states something its source does not.** Open the source and write the fact as the source has it, copied exactly. If another source has it, name that source too. If no source has it, take it out.
+- **A source states what the wiki stated before and does not now.** A page dropped a fact its source still has: put it back, as the source has it, and cite the source.
 - **A page cites a file that is gone.** Take the fact out, unless another source still states it.
 - **A page cites a decision that another one replaced.** Say it was replaced and cite the decision that replaced it, or take the old one out.
 - **A note that no wiki page cites.** Put the note's facts on the page of the thing they are about, or, when they are about nothing shared, say in one line on the project's page what the note is about. Cite the note.
 - **The index has no link to a project's docs.** On that project's line under `## Projects` in `wiki/index.md`, add `[docs](../raw/<project>/docs/wiki.md)`.
+- **A project has no page.** Write `wiki/projects/<project>.md` as the Ingest rules say, and link it from its line under `## Projects` in `wiki/index.md`.
+- **The index has no link to a project's page.** On that project's line under `## Projects` in `wiki/index.md`, link `projects/<project>.md`.
+- **The index has no link to `wiki/decisions.md`.** At the end of `wiki/index.md`, add `[Decisions](decisions.md)`.
 - **The index has no link to `wiki/status.md`.** At the end of `wiki/index.md`, beside the link to `decisions.md`, add `[What is open](status.md)`.
 - **A project uses something another project also uses, and no topic page covers it for that project.** On the page of that thing, add what the project uses it for, citing the project's pointer or the doc that says so. Make the page if it is missing.

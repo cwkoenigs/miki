@@ -1,5 +1,6 @@
 # Log
 
+- 2026-12-15 — Every check holds on every path, after a second outside review (ADR 013).
 - 2026-12-15 — Every write fails safe, after an outside review found the gaps (ADR 012).
 - 2026-12-15 — Started miki's own record: its home page, and its design decisions as 001 to 011 in docs/adr/.
 - 2026-12-15 — Each thing on `## Uses` needs a decision that names it; `miki settle` asks for a missing one (ADR 007).

@@ -345,11 +345,13 @@ The same day the proof was made to score decisions too, and two weak links were 
 ```text
 link        done by                      checked by
 make        miki new, plain code         miki index on the fresh project: it passes at once
+describe    the project's agent          miki index on what it wrote, before miki add commits it
 record      the project's agent          miki index: evidence.md, the judge, a decision for each Uses line
-settle      the project's agent          miki index again; any other file changed, nothing is committed
+settle      the project's agent          miki index again; a finding left, or any other file changed: nothing committed
 copy        miki sync, plain code        a hash of every file in raw/
-curate      the wiki's agent             miki check, against raw/; one repair call
-decisions   miki, plain code             miki check: status, numbers, Supersedes, what a team rules out
+curate      the wiki's agent             miki check, against raw/ and what it stated before; one repair call
+decisions   miki, plain code             miki check: status, numbers, Supersedes, what a team rules out,
+                                         and the decisions page against the ADRs
 ```
 
 The clean proof with both, 2026-12-15, `results/miki-kit-proof-20261215-2009-decisions-2.json`: the check
@@ -361,4 +363,11 @@ had the agent write it.
 
 A clean proof shows the design working when every step behaves. An outside review, Codex on GPT-6.3-Astra,
 then found where a step could misbehave and still be called done; ADR 012 records what closed them, and
-`FailSafe` in the tests holds one case for each, each shown to fail on the code before it.
+`FailSafe` in the tests holds one case for each, each shown to fail on the code before it. A second review
+found checks that held on the usual path and not on another; ADR 013 records those, and `SecondReview`
+holds their cases.
+
+Two things stay with the person, by choice (ADR 013). The judge does not read a thing again once the
+agent put it under `## Not used`: the reason is the answer, and the diff shows it. A line `evidence.md`
+lists is different: only its own `## Uses` entry, or a reason that names where it is, settles it. And a
+settle may change the status page and older decisions, as those are its files; the diff shows that too.
