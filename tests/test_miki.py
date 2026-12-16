@@ -548,7 +548,7 @@ class Index(MikiTest):
             "wiki.md": "# fleet\n\nRuns the compute servers.\n\n## Uses\n\n- GitLab \u2014 runs the jobs\n",
             "runners.md": "# Runners\n\nSee [the first handoff](handoffs/2026-11-15-from-the-old-tool.md) and `[not a link](gone.md)`.\n",
             "adr/000-template.md": "# ADR-NNN: Title\n\n**Status:** Proposed | Accepted\n",
-            "adr/002-one-inventory.md": "# ADR-002: One inventory\n\n**Status:** Accepted **Date:** 2026-09-14\n",
+            "adr/002-one-inventory.md": "# ADR-002: One inventory\n\n**Status:** Accepted **Date:** 2026-09-14\n\nGitLab runs the jobs.\n",
             "adr/008-merge the tools.md": "# ADR-008: Merge the tools\n\n**Status:** Draft / proposed; not accepted or deployed.\n",
             "handoffs/2026-11-15-from-the-old-tool.md": "# Handoff: from the old tool\n",
             "evaluations/run-1/results.csv": "id,passed\n1,yes\n",
@@ -710,6 +710,8 @@ class OfOthers(MikiTest):
         page = self.alpha / "docs" / "wiki.md"
         text = page.read_text(encoding="utf-8")
 
+        (self.alpha / "docs" / "adr" / "0002-fill-orders-with-beta.md").write_text("# 2. Fill the orders with beta\n\n## Status\n\naccepted\n\nbeta fills the orders that Snowflake holds.\n", encoding="utf-8")
+
         def index(line: str):
             page.write_text(text.replace("## Uses\n", "## Uses\n\n" + line + "\n", 1), encoding="utf-8")
             return self.area.miki("index", str(self.alpha), HOME=str(home))
@@ -811,9 +813,11 @@ class Shop(MikiTest):
             "docs/wiki.md": "# shop\n\nSells feed.\n\n## Uses\n\n- Snowflake — the orders\n",
             "docs/log.md": "# Log\n",
             "docs/status.md": "# Status\n",
+            "docs/adr/001-what-the-shop-runs-on.md": "# 1. What the shop runs on\n\n## Status\n\naccepted\n\n## Decision\n\n"
+                                                      "Orders in Snowflake, alerts by Slack, keys in Great GUI, payments by Stripe.\n",
             "README.md": "# shop\n\nWe moved off Heroku and do not use it.\n",
             "load.py": "# Loads the orders into Snowflake.\n",
-            "app.py": "import slack_sdk\n\n\ndef alert(text):\n    slack_sdk.WebClient().chat_postMessage(channel='#feed', text=text)\n",
+            "app.py": "import slack\n\n\ndef alert(text):\n    slack.WebClient().chat_postMessage(channel='#feed', text=text)\n",  # not on evidence.md: the judge reads it
         }.items():
             (self.shop / name).parent.mkdir(parents=True, exist_ok=True)
             (self.shop / name).write_text(text, encoding="utf-8")
@@ -860,7 +864,7 @@ class Judge(Shop):
             self.say(line)
             done = self.index()
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            self.assertIn("`## Uses` leaves out nothing the judge found.", done.stdout)
+            self.assertIn("`## Uses` leaves out nothing the check found, and a decision names each thing on it.", done.stdout)
             (self.shop / "docs" / "wiki.md").write_text(home, encoding="utf-8")
 
     def test_not_used_needs_a_reason_and_a_thing_is_under_one_heading(self):
@@ -931,7 +935,7 @@ class Judge(Shop):
         (self.judge / "judge.json").write_text('{"python": "/usr/bin/false"}', encoding="utf-8")
         done = self.index()
         self.assertEqual(done.stdout.splitlines(), ["docs/log.md is missing: miki add starts it"])
-        self.assertIn("did not run, so `## Uses` was not checked against the code", done.stderr)
+        self.assertIn("did not run, so `## Uses` was checked only against the lines in evidence.md", done.stderr)
 
     def test_install_tries_the_judge_and_notes_only_one_that_answers(self):
         self.area.start()
@@ -968,6 +972,27 @@ class Contract(Shop):
         self.names(["Stripe"])
         self.assertIn("does not list Stripe, which the code may use: load.py:1", self.index().stdout)
 
+    def test_a_line_on_the_evidence_list_is_asked_about_with_no_judge(self):
+        (self.shop / "load.py").write_text('import snowflake.connector\nimport redisearch\nboto3.client("s3")\n', encoding="utf-8")
+        (self.shop / "docs" / "wiki.md").write_text("# shop\n\nSells feed.\n\n## Uses\n\n- Slack — alerts\n", encoding="utf-8")
+        done = self.index(MIKI_JUDGE="")
+        self.assertIn("docs/wiki.md does not list Snowflake, which the code may use: load.py:1", done.stdout.splitlines())
+        self.assertIn("docs/wiki.md does not list Amazon S3, which the code may use: load.py:3", done.stdout.splitlines())  # after a dot
+        self.assertNotIn("Redis", done.stdout)  # a whole word only
+        self.assertIn("checked only against the lines in evidence.md", done.stderr)
+
+    def test_a_thing_on_uses_needs_a_decision_that_names_it(self):
+        self.names(["Heroku", "Slack", "Snowflake"])
+        home = "# shop\n\nSells feed.\n\n## Uses\n\n- Snowflake — the orders\n- Slack — alerts\n- Twilio — texts\n"
+        (self.shop / "docs" / "wiki.md").write_text(home, encoding="utf-8")
+        self.assertEqual(self.index().stdout.splitlines(),
+                         ["docs/wiki.md lists Twilio under `## Uses`, and no decision in docs/adr/ names it: write the one that chose it"])
+        old = self.shop / "docs" / "adr" / "002-texts-by-twilio.md"
+        old.write_text("# 2. Texts by Twilio\n\n## Status\n\nsuperseded\n", encoding="utf-8")
+        self.assertIn("every decision that names it is superseded or rejected", self.index().stdout)
+        (self.shop / "docs" / "adr" / "003-texts-by-twilio-again.md").write_text("# 3. Twilio again\n\n## Status\n\naccepted\n", encoding="utf-8")
+        self.assertEqual(self.index().returncode, 0)
+
     def test_a_project_no_wiki_lists_writes_to_no_wiki(self):
         wiki = self.area.root / "team-wiki"
         self.connect(wiki)
@@ -988,7 +1013,7 @@ class Settle(Shop):
         self.wiki = self.area.root / "team-wiki"
         self.connect(self.wiki)
         self.names(["Heroku", "Slack", "Snowflake", "Stripe"])
-        (self.shop / "pay.py").write_text("import stripe\n", encoding="utf-8")
+        (self.shop / "pay.py").write_text("PAY_WITH = 'stripe'\n", encoding="utf-8")  # not on evidence.md: the judge reads it
         self.area.git(self.shop, "init", "-q", "-b", "main")
         self.area.commit(self.shop, "Start")
 
@@ -1004,13 +1029,27 @@ class Settle(Shop):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.area.calls(), ["Settle. Slack, Stripe"])
         self.assertEqual(done.stdout.splitlines()[:2], ["Slack: under `## Uses`", "Stripe: under `## Not used`"])
-        self.assertEqual(self.area.git(self.shop, "log", "-1", "--format=%s").strip(), "Settle what the judge flagged")
-        self.assertEqual(self.area.git(self.shop, "show", "--name-only", "--format=", "HEAD").split(), ["docs/wiki.md"])
+        self.assertEqual(self.area.git(self.shop, "log", "-1", "--format=%s").strip(), "Settle what the check flagged")
+        self.assertEqual(self.area.git(self.shop, "show", "--name-only", "--format=", "HEAD").split(),
+                         ["docs/adr/002-what-the-stand-in-chose.md", "docs/wiki.md"])
         self.assertEqual(self.index().returncode, 0)
         done = self.settle()  # again: nothing is flagged, so no agent
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("no agent was started", done.stdout)
         self.assertEqual(len(self.area.calls()), 1)
+
+    def test_a_thing_on_uses_with_no_decision_is_handed_to_the_agent(self):
+        home = self.shop / "docs" / "wiki.md"
+        home.write_text(home.read_text(encoding="utf-8").replace("## Uses\n\n", "## Uses\n\n- Twilio — texts the buyer\n"), encoding="utf-8")
+        self.area.commit(self.shop, "Text the buyer")
+        done = self.settle(FAKE_NO_DECISION="1")  # an agent that writes no decision leaves the gap, and says so
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("lists Twilio under `## Uses`, and no decision in docs/adr/ names it", done.stdout)
+        done = self.settle()  # what was settled is committed; asked again, only the gap is left
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.area.calls(), ["Settle. Slack, Stripe, decide Twilio", "Settle. decide Twilio"])
+        self.assertIn("Twilio", (self.shop / "docs" / "adr" / "002-what-the-stand-in-chose.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.index().returncode, 0)
 
     def test_the_log_keeps_each_flag_once_and_then_how_it_was_settled(self):
         (self.shop / "notes.txt").write_text("We page through PagerDuty.\n", encoding="utf-8")  # not committed
@@ -1021,7 +1060,7 @@ class Settle(Shop):
         self.assertEqual(sorted((line["kind"], line["name"]) for line in first), [("flag", "PagerDuty"), ("flag", "Slack"), ("flag", "Stripe")])
         slack = next(line for line in first if line["name"] == "Slack")
         self.assertEqual((slack["project"], slack["score"], [line["file"] for line in slack["lines"]]), ("shop", 0.9, ["app.py", "app.py"]))
-        self.assertIn("slack_sdk", slack["lines"][0]["text"])
+        self.assertIn("import slack", slack["lines"][0]["text"])
         self.assertNotIn("text", next(line for line in first if line["name"] == "PagerDuty")["lines"][0])  # its file is not committed
         (self.shop / "notes.txt").unlink()
         self.settle()

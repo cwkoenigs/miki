@@ -1,0 +1,5 @@
+# Log
+
+- 2026-12-15 — Started miki's own record: its home page, and its design decisions as 001 to 011 in docs/adr/.
+- 2026-12-15 — Each thing on `## Uses` needs a decision that names it; `miki settle` asks for a missing one (ADR 007).
+- 2026-12-15 — evidence.md: lines that show use for certain are flagged before the judge reads (ADR 006).

@@ -112,19 +112,22 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
 
 1. Run `miki index .` It takes a few seconds and starts no agent. It brings the list of pages up to
    date and prints what is out of place, each link that leads nowhere, and each thing the code may
-   use that `## Uses` on `docs/wiki.md` leaves out. That last part is read by miki's judge, a small
-   trained model: it prints the five it is most sure of, each with the two lines that show it.
+   use that `## Uses` on `docs/wiki.md` leaves out. That part is read first against the wiki's
+   `evidence.md`, lines that show use for certain, then by miki's judge, a small trained model: it
+   prints the five it is most sure of, each with the two lines that show it. It also prints each
+   thing on `## Uses` that no decision in `docs/adr/` names.
 2. For what is out of place or a dead link, go to Reorganize. For a line that says the repo uses
    something of another project which that project does not have: look in the other project for
    what it is called now and correct the brackets on the `## Uses` line, or, when the code here
    still calls the old name, tell the user: the code is what is broken.
-3. **Settle what the judge printed.** Run `miki settle .` About a minute or two, one agent call:
+3. **Settle what the check printed.** Run `miki settle .` About a minute or two, one agent call:
    the project's agent reads every flag with its lines and writes each thing under `## Uses` or
-   under `## Not used` with its reason. The rules it follows are `settle.md` in the miki
+   under `## Not used` with its reason, and writes the decision for each thing on `## Uses` that
+   has none. The rules it follows are `settle.md` in the miki
    folder; they are the only copy. It prints how each thing was settled. miki commits the change
    alone, unless the repo takes changes by pull request and you are on a branch its remote has,
    or the page had changes of its own.
-   - Read what it wrote: `git show` or `git diff -- docs/wiki.md docs/status.md`. The judge is
+   - Read what it wrote: `git show` or `git diff -- docs/wiki.md docs/status.md docs/adr`. The judge is
      often wrong and the agent can be too, so check each reason against the lines. Fix a wrong
      one by hand, by the same rules.
    - What it could not tell, and each everyday tool, is a line on `docs/status.md`. Tell the user
@@ -136,7 +139,7 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
    `WIKI/flags.jsonl`, which the judge learns from next, so the lists say what is true, never a
    line only to quiet the check.
 4. Run `miki index .` again. When it still prints a thing, settle it by hand or ask the user, with the lines.
-5. Commit `docs/wiki.md` with the work, the way this repo takes a change to its docs, then push.
+5. Commit `docs/wiki.md`, and any decision written, with the work, the way this repo takes a change to its docs, then push.
 
 When it says no judge is installed, the rest of the check still ran. Tell the user: the judge is
 set up with `miki install WIKI <the judge's folder>`.

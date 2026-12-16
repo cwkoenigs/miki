@@ -18,3 +18,10 @@ written goes on the same line.
 - Hatch — also hatchling
 - Node.js — also Node
 - npm
+- pnpm
+- Yarn
+- Bun
+- Poetry
+- PDM
+- pixi
+- conda — also Anaconda, Miniconda

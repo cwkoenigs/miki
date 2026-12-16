@@ -2,7 +2,8 @@
 
 Three trees: what miki believes, how each command runs, and where everything lives. Then the contract:
 what each part hands the next, so a part can be replaced without reading the others. The README says how
-to use miki. This page says why it has the shape it has, so that a change can be held against it.
+to use miki. This page says what shape it has, so that a change can be held against it; why each choice was
+made is a decision of its own, in [docs/adr/](docs/adr/).
 
 ## The belief
 
@@ -18,12 +19,14 @@ miki
 │   └── people                       raw/docs/, tools.md, templates/
 ├── Code first, a model last         each one hands on only what it cannot settle
 │   ├── plain code                   copies, lists and compares: free and exact
+│   ├── evidence.md                  lines that show use for certain, matched before any model
 │   ├── the judge                    a small trained model: it flags, it never writes
 │   ├── an agent                     writes prose: one call, then its work is checked
 │   └── a person                     settles what nothing else can
 ├── Every judgment is checked        nothing a model wrote is taken on trust
 │   ├── a wiki page                  against the source it cites
-│   ├── a project's Uses list        against its code, by the judge
+│   ├── a project's Uses list        against its code, by evidence.md and then the judge
+│   ├── a thing on Uses              against a decision that names it, by plain code
 │   ├── what it uses of another      against that project's committed files, as text
 │   ├── a flag from the judge        against the two lines it shows, by the project's agent
 │   └── the agent's answer           by the judge reading again, and by the log
@@ -59,7 +62,7 @@ miki
 ├── init MAIN                        make the wiki repo
 │   ├── git init
 │   ├── put                          AGENTS.md from rules.md, CLAUDE.md, miki.json,
-│   │                                wiki/index.md, raw/docs/, tools.md
+│   │                                wiki/index.md, raw/docs/, tools.md, evidence.md
 │   ├── copy                         templates/, the kit's five types, when the wiki has none
 │   └── commit                       "Start the wiki"
 ├── install MAIN [JUDGE]             set one machine up
@@ -70,7 +73,8 @@ miki
 │       └── put                      ~/.config/miki/judge.json names its folder
 ├── new MAIN PROJECT TYPE            make a repo and connect it
 │   ├── refuse                       an unknown type, or a folder that is there
-│   ├── copy                         templates/<type>/, with the names filled in
+│   ├── copy                         templates/<type>/, with the names filled in: its home
+│   │                                page and decision 001 say what it brings
 │   ├── put                          README.md, docs/wiki.md, docs/log.md
 │   ├── git init, commit             "Start <name>"
 │   └── add                          as below
@@ -95,24 +99,26 @@ miki
 │   │   ├── put                      the Pages list, between its two markers
 │   │   └── follow                   each link, and return those that lead nowhere
 │   ├── of_others                    each command of another project that project no longer has
+│   ├── undecided                    each thing on ## Uses that no standing decision names
 │   └── unlisted                     what the code may use and ## Uses leaves out
 │       ├── listed                   ## Uses and ## Not used, name and reason
 │       ├── judge                    the folder of the judge on this machine
+│       ├── evident                  lines evidence.md lists: flagged at once, no judge
 │       ├── names                    the judge's own, then every project's Uses
-│       ├── mentions                 each line of the repo that names one
+│       ├── mentions                 each line of the repo that names one, outside docs/
 │       │   ├── spellings            the ways a name is written
 │       │   └── kind                 ci, container, deps, readme, tests, docs, code, config
-│       ├── is_settled               on either list, or on the wiki's tools.md
+│       ├── is_settled               on either list, or on tools.md (the wiki's, or the kit's)
 │       ├── pick                     up to eight lines, the kinds taking turns
 │       ├── scores                   judge.py, a program of its own, rates each line
 │       ├── keep_flags               the project's wiki's flags.jsonl: a new flag, or how one was settled
 │       └── print                    the five it is most sure of, two lines each
-├── settle PROJECT                   settle what the judge flagged
-│   ├── judged                       as unlisted reads it: no flag, no agent
-│   ├── agent                        "Settle." with settle.md and every flag, one call
-│   ├── judged                       again: how each was settled, what is left open
+├── settle PROJECT                   settle what the check flagged
+│   ├── judged, undecided            as index reads them: no flag and no gap, no agent
+│   ├── agent                        "Settle." with settle.md, every flag and every gap, one call
+│   ├── judged, undecided            again: how each was settled, what is left open
 │   ├── refuse                       an agent that changed any other file
-│   └── commit                       "Settle what the judge flagged", unless it is the project's to make
+│   └── commit                       "Settle what the check flagged", unless it is the project's to make
 ├── sync MAIN                        copy each project into the wiki
 │   ├── for each project
 │   │   ├── skip                     a branch with no docs/wiki.md
@@ -168,8 +174,9 @@ my-wiki/
 ├── AGENTS.md            the rules for the wiki's agent, a copy of the kit's rules.md
 ├── miki.json            the projects, what the last ingest read, what stays open
 ├── tools.md             everyday tools no project is asked about
+├── evidence.md          lines that show a thing is used, for certain
 ├── findings.jsonl       each finding, and whether the repair fixed it
-├── flags.jsonl          each thing the judge flagged, and how it was settled
+├── flags.jsonl          each thing the check flagged, and how it was settled
 ├── templates/           one folder for each type of new project, the kit's five to start
 ├── raw/                 read-only copies: written by miki, never edited
 │   ├── <project>/       a project's committed docs/ and prose
@@ -195,6 +202,8 @@ my-project/
     ├── notes/           one file for each fact the code does not show
     └── adr/             one file for each decision, with its status; 000-template.md shows how
 ```
+
+miki keeps its own record the same way: [docs/wiki.md](docs/wiki.md), and `miki index .` passes on it.
 
 **One machine** (set up by `miki install`)
 
@@ -253,6 +262,9 @@ a scaffold  ──►  a project's repo  ──►  miki  ──►  the wiki re
     └── adr/NNN-name.md      # title, ## Status, then proposed, accepted, superseded or rejected
 ```
 
+- **Each thing on `## Uses` has a decision that names it,** proposed or accepted. A thing no longer used comes
+  off `## Uses`, and its decision is superseded.
+
 - **A scaffold owes one thing:** a git repo. `miki add` then writes the block, the two lines, the status page,
   the log and the template for a decision.
 - **A scaffold may do one more:** write `docs/wiki.md` with the name, what the project is, and `## Uses`.
@@ -288,7 +300,9 @@ out   exit 0, and the file the request was about is there
 ```text
 <wiki>/
 ├── miki.json                projects (name and folder), what was ingested, what stays open
-├── templates/<type>/        what `miki new` copies: dot-x, __package__, {{name}}, {{package}}, {{purpose}}
+├── templates/<type>/        what `miki new` copies: dot-x, __package__, {{name}}, {{package}}, {{purpose}}, {{date}}
+├── tools.md                 ## Tools: everyday names no project is asked about
+├── evidence.md              ## Evidence: - Name — `a piece of code`, `another`
 ├── raw/<project>/           a read-only copy of each project's committed docs
 ├── wiki/                    the pages
 ├── flags.jsonl              the judge's record
@@ -319,3 +333,25 @@ to. Three minutes, four agent calls: one record for each project and one ingest.
 **The weak part it shows is the judge.** On its own it found 1 of the 3 used things: Slack, not Snowflake
 (`import snowflake.connector` scored 0.005) and not Amazon S3. The agent's record carried the run, so the
 judge is a check behind the agent, not the finder. That is what to work on next, measured by this proof.
+
+### The chain, and what checks each link
+
+The same day the proof was made to score decisions too, and two weak links were closed: the judge's misses
+(ADR 006) and decisions nobody wrote (ADR 007). Each link now has a check that is not the thing that did it.
+
+```text
+link        done by                      checked by
+make        miki new, plain code         miki index on the fresh project: it passes at once
+record      the project's agent          miki index: evidence.md, the judge, a decision for each Uses line
+settle      the project's agent          miki index again; any other file changed, nothing is committed
+copy        miki sync, plain code        a hash of every file in raw/
+curate      the wiki's agent             miki check, against raw/; one repair call
+decisions   miki, plain code             miki check: status, numbers, Supersedes, what a team rules out
+```
+
+The clean proof with both, 2026-12-15, `results/miki-kit-proof-20261215-2009-decisions-2.json`: the check
+found 3 of 3 used things before any agent ran, and flagged nothing only named; every used thing reached its
+Uses list, a decision that names it, and the wiki, and each decision is on the wiki's decisions page. Four
+minutes, six agent calls: three records, two settles, one ingest. The two settles are the check doing its
+job: in two of three projects the record listed the new thing and wrote no decision, and `miki settle`
+had the agent write it.

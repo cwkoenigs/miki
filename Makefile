@@ -1,6 +1,6 @@
 .PHONY: test e2e
 
-# Fast tests with a stand-in agent. No model is called. About 10 seconds.
+# Fast tests with a stand-in agent. No model is called. About a minute and a half.
 test:
 	python3 -m unittest discover -s tests -p "test_miki.py" -v
 
