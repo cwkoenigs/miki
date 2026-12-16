@@ -30,6 +30,8 @@ that committed a person's draft in `wiki/`, a fact a page dropped that the next 
 - `miki check` remembers what the wiki stated from each source and says when a page drops it, and checks
   miki's own pages: the decisions page against the ADRs, a part on the status page for each project, a
   page for each project, and the index's links to them.
+- A line's text reaches `flags.jsonl` only from a file whose bytes are the last commit's, compared by content,
+  so a file git is told not to watch cannot carry uncommitted text there.
 - A name in `miki.json` or given to `miki add` or `miki new` is a plain name: never `docs` in any case,
   never a path. miki never writes through a link, and does nothing in a folder that is not a wiki.
 - Each of these has a test, in `SecondReview`, that fails on the code before it.

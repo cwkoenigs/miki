@@ -1,5 +1,6 @@
 # Log
 
+- 2026-12-15 — What is checked is what is committed, after a third outside review (ADR 014).
 - 2026-12-15 — Every check holds on every path, after a second outside review (ADR 013).
 - 2026-12-15 — Every write fails safe, after an outside review found the gaps (ADR 012).
 - 2026-12-15 — Started miki's own record: its home page, and its design decisions as 001 to 011 in docs/adr/.

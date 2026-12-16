@@ -13,7 +13,8 @@ write the answer on `docs/wiki.md`:
   When it is another of the team's repos, put what of it this project runs, reads or must agree with in
   brackets right after the name, in code font: `` - ds-next (`ds-next mcp`) — what for ``.
 - **It is part of something already listed**, such as a command that belongs to a listed service. Name it
-  on that thing's line under `## Uses`. Do not put it under `## Not used`: it is used.
+  on that thing's line under `## Uses`. Do not put it under `## Not used`: it is used. When the check found
+  it for certain, in a line `evidence.md` lists, give it a line of its own instead, with its decision.
 - **It is only named, or it is another thing with the same word.** Add a line under `## Not used`:
   `- Name — why it is named, and where`. Where is the file or its folder, such as `tests/`: a line evidence.md
   lists is settled under `## Not used` only when the reason names where it is. Start the heading below `## Uses` when the page has none.
@@ -27,6 +28,9 @@ write the answer on `docs/wiki.md`:
 `docs/adr/NNN-name.md` numbered after the last, as `docs/adr/000-template.md` shows: accepted, naming the
 thing, what the project uses it for, as the code and the docs show it, and what else was considered when
 that is known. When the code shows the project no longer uses it, take it off `## Uses` instead.
+
+**The check found** a thing written two ways, a thing under both lists, or a thing under `## Not used`
+with no reason: write it once, as the check says, with its reason.
 
 Write each name as the flag gives it, so the check finds it. Both lists are what the judge learns from
 next, so write what is true, never a line only to quiet the check. Keep the `## Pages` list as it is.

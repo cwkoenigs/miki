@@ -51,6 +51,7 @@ Every file in `docs/`, written by `miki index`. Do not edit this list.
 - [11. A project's wiki is the one its block leads to](adr/011-a-projects-wiki-is-the-one-its-block-leads-to.md) — accepted
 - [12. Every write fails safe](adr/012-every-write-fails-safe.md) — accepted
 - [13. Every check holds on every path](adr/013-every-check-holds-on-every-path.md) — accepted
+- [14. What is checked is what is committed](adr/014-what-is-checked-is-what-is-committed.md) — accepted
 
 ### notes
 

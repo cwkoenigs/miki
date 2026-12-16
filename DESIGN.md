@@ -294,8 +294,9 @@ out   exit 0, and the file the request was about is there
 - **Four requests:** `Describe.` in a project, `Settle.` in a project, `Ingest.` and `Repair.` in the wiki.
 - **It may find, read and write files,** and nothing else. Its rules are the repo's `AGENTS.md`.
 - **It may change only the files of its request:** in a project, `docs/wiki.md`, `docs/status.md`,
-  `docs/log.md` and `docs/adr/NNN-*.md`; in the wiki, `wiki/`. miki compares every file before and after,
-  by content; any other change, and nothing is committed.
+  `docs/log.md` and `docs/adr/NNN-*.md`, and nothing in the project's wiki; in the wiki, `wiki/`. miki
+  compares every file before and after, by content; any other change, or an agent that fails, and every
+  file it changed is put back and nothing is committed.
 - **miki trusts none of it:** what the agent wrote is checked by plain code, or by the judge, before a commit.
 
 ### 4. The wiki repo: what miki keeps and people read
@@ -365,7 +366,8 @@ A clean proof shows the design working when every step behaves. An outside revie
 then found where a step could misbehave and still be called done; ADR 012 records what closed them, and
 `FailSafe` in the tests holds one case for each, each shown to fail on the code before it. A second review
 found checks that held on the usual path and not on another; ADR 013 records those, and `SecondReview`
-holds their cases.
+holds their cases. A third ran each on its failure paths, a failure followed by a retry most of all; ADR
+014 makes what is checked what is committed, and `ThirdReview` holds those cases.
 
 Two things stay with the person, by choice (ADR 013). The judge does not read a thing again once the
 agent put it under `## Not used`: the reason is the answer, and the diff shows it. A line `evidence.md`
