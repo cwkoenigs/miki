@@ -28,7 +28,10 @@ commit left out, uncommitted code the check read and the commit did not hold.
   the team's documents in `raw/docs/` and `flags.jsonl`, never a file git ignores.
 - **When the check still fails after a settle**, the answer is written in the person's folder, not
   committed, for them to finish or put back, as before.
-- **miki writes the log line** that says what a settle or a description did, so the record always has it.
+- **Only the record is committed or brought over**, whatever else the checkout holds: a hook that runs at
+  checkout may write files there, and then nothing is written.
+- **miki writes the log line** that says what a settle or a description did, so the record always has it,
+  the answer handed over for a pull request too.
 - **One check, one kind, one name**: describe, settle and `miki index` run the same whole check. A finding
   only a project can settle is known by its kind, never by its words. A name is compared without case,
   spaces, hyphens or dots, so Amazon S3, Amazon-S3 and AmazonS3 are one thing everywhere.
@@ -36,7 +39,8 @@ commit left out, uncommitted code the check read and the commit did not hold.
   link states no fact, a page that is not UTF-8 is still read, an agent may not change the decision template
   or reuse a number, and a template may not hold a link or make `.git`.
 - Each has a test in `FifthReview` that fails on the code before it, but one: a staged home page, which
-  the code before already refused another way.
+  the code before already refused another way. The cases a sixth review found before its answer was cut
+  off are in `SixthReview`.
 
 ## Consequences
 

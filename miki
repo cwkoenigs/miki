@@ -307,7 +307,7 @@ def bring_over(project: Path, folder: Path) -> list[str]:
     """Write what the agent wrote, in miki's checkout, into the person's folder, not committed, for them to
     finish or put back. A file the person changed meanwhile is left as theirs. Returns the files written."""
     wrote = []
-    for rel in sorted(dirty(folder)):
+    for rel in sorted(rel for rel in dirty(folder) if allowed(rel, RECORD)):  # the record only, whatever else the checkout holds
         path, there = project / rel, folder / rel
         if path.is_symlink() or (path.read_bytes() if path.is_file() else None) != blob(project, "HEAD", rel):
             print(f"{project.name}: {rel} changed while the agent ran, so what it wrote there was left out.")
@@ -1570,16 +1570,20 @@ def finish(project: Path, folder: Path, message: str, how, settled: list[str]) -
     """Commit what passed the check in miki's checkout, with a line on the project's log that says what was
     done, and bring the person's folder to that commit. In a project that takes changes by pull request,
     on a branch its remote has, it is written in the person's folder and not committed."""
-    wiki = wiki_of(project)
-    if wiki and project.name in config(wiki).get(BY_PR, []) and shared(project):
-        bring_over(project, folder)
-        print(f"{project.name}: what was written is not committed: this project takes changes by pull request, so the next one carries it.")
-        return 0
     decided = sorted(rel for rel in dirty(folder) if decision_file(rel) and blob(folder, "HEAD", rel) is None)
     log = folder / "docs" / "log.md"
     said = "; ".join([*settled, *(f"wrote {rel}" for rel in decided)])
     text = log.read_text(encoding="utf-8") if log.is_file() else "# Log\n"
     put(log, text.rstrip("\n") + f"\n\n- {time.strftime('%Y-%m-%d')} \u2014 {message}" + (f": {said}" if said else "") + ".\n")
+    other = sorted(rel for rel in dirty(folder) if not allowed(rel, RECORD))
+    if other:  # nothing but the record is ever committed or brought over
+        print(f"{project.name}: {', '.join(other)} changed in miki's checkout, and only the record may, so nothing was written.")
+        return 1
+    wiki = wiki_of(project)
+    if wiki and project.name in config(wiki).get(BY_PR, []) and shared(project):
+        bring_over(project, folder)
+        print(f"{project.name}: what was written is not committed: this project takes changes by pull request, so the next one carries it.")
+        return 0
     try:
         commit(folder, message, *sorted(dirty(folder)))
     except SystemExit as stop:

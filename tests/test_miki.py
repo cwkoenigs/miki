@@ -2235,5 +2235,40 @@ class FifthReview(Reviewed):
         self.assertIn("Keep this too.", home.read_text(encoding="utf-8"))
 
 
+class SixthReview(Reviewed):
+    """Cases a sixth outside review found open before its answer was cut off."""
+
+    def settle(self, **env: str):
+        return self.area.miki("settle", str(self.shop), **{"MIKI_JUDGE": str(self.judge), "HOME": str(self.home), **env})
+
+    def test_only_the_record_is_committed_whatever_else_the_checkout_holds(self):
+        self.connect(self.area.root / "team-wiki")
+        self.area.commit(self.shop, "Connect")
+        hook = self.shop / ".git" / "hooks" / "post-checkout"
+        hook.write_text("#!/bin/sh\necho 'echo hi' > run.sh\n", encoding="utf-8")  # runs in each new checkout, miki's too
+        hook.chmod(0o755)
+        before = self.area.head(self.shop)
+        self.assertEqual(self.settle().returncode, 1)
+        self.assertEqual(self.area.head(self.shop), before)
+        self.assertFalse((self.shop / "run.sh").exists())
+
+    def test_an_answer_handed_over_for_a_pull_request_has_its_log_line(self):
+        wiki = self.area.root / "team-wiki"
+        self.connect(wiki)
+        data = json.loads((wiki / "miki.json").read_text(encoding="utf-8"))
+        data["by_pull_request"] = ["shop"]
+        (wiki / "miki.json").write_text(json.dumps(data), encoding="utf-8")
+        self.area.commit(wiki, "By pull request")
+        self.area.commit(self.shop, "Connect")
+        remote = self.area.root / "shop-remote.git"
+        self.area.git(self.area.root, "init", "-q", "--bare", str(remote))
+        self.area.git(self.shop, "remote", "add", "origin", str(remote))
+        self.area.git(self.shop, "push", "-q", "-u", "origin", "main")
+        before = self.area.head(self.shop)
+        self.assertEqual(self.settle().returncode, 0)
+        self.assertEqual(self.area.head(self.shop), before)  # written, not committed
+        self.assertIn("Settle what the check flagged", (self.shop / "docs" / "log.md").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
