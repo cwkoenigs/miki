@@ -1053,12 +1053,17 @@ class Settle(Shop):
         home = self.shop / "docs" / "wiki.md"
         home.write_text(home.read_text(encoding="utf-8").replace("## Uses\n\n", "## Uses\n\n- Twilio — texts the buyer\n"), encoding="utf-8")
         self.area.commit(self.shop, "Text the buyer")
+        before = self.area.head(self.shop)
         done = self.settle(FAKE_NO_DECISION="1")  # an agent that writes no decision leaves the gap, and says so
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("lists Twilio under `## Uses`, and no decision in docs/adr/ names it", done.stdout)
-        done = self.settle()  # what was settled is committed; asked again, only the gap is left
+        self.assertEqual(self.area.head(self.shop), before)  # nothing the check rejects is committed
+        self.assertIn("has changes not committed, so no agent was started", self.settle().stdout)  # a retry does not take it as done
+        self.area.git(self.shop, "checkout", "-q", "--", ".")  # the person puts it back
+        self.area.git(self.shop, "clean", "-fdq", "--", "docs")
+        done = self.settle()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(self.area.calls(), ["Settle. Slack, Stripe, decide Twilio", "Settle. decide Twilio"])
+        self.assertEqual(self.area.calls(), ["Settle. Slack, Stripe, decide Twilio", "Settle. Slack, Stripe, decide Twilio"])
         self.assertIn("Twilio", (self.shop / "docs" / "adr" / "002-what-the-stand-in-chose.md").read_text(encoding="utf-8"))
         self.assertEqual(self.index().returncode, 0)
 
@@ -1201,8 +1206,12 @@ class FailSafe(Shop):
     def test_describing_a_project_leaves_a_draft_decision_alone(self):
         draft = self.alpha / "docs" / "adr" / "0002-a-draft.md"
         draft.write_text("# 2. A draft\n\n## Status\n\nproposed\n", encoding="utf-8")  # the person's, not yet committed
-        self.area.start()
-        self.assertIn("?? docs/adr/0002-a-draft.md", self.area.git(self.alpha, "status", "--porcelain"))
+        self.assertEqual(self.area.miki("init", str(self.main)).returncode, 0)
+        done = self.area.miki("add", str(self.main), str(self.alpha))
+        self.assertEqual(done.returncode, 1)  # connected, and not described: no agent writes beside a person's draft
+        self.assertIn("docs/adr/0002-a-draft.md has changes not committed, so no agent was asked", done.stdout)
+        self.assertEqual(self.area.calls(), [])
+        self.assertEqual(draft.read_text(encoding="utf-8"), "# 2. A draft\n\n## Status\n\nproposed\n")
 
     def test_a_python_project_name_must_be_a_package_name(self):
         self.area.start()
@@ -1310,9 +1319,13 @@ class SecondReview(Reviewed):
         self.area.start()
         gamma = self.repo("gamma", {"README.md": "# gamma\n", "load.py": "import snowflake.connector\n"})
         done = self.area.miki("add", str(self.main), str(gamma))  # the stand-in writes `## Uses` with nothing under it
-        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("does not list Snowflake", done.stdout)
-        self.assertNotIn("A stand-in project.", self.area.git(gamma, "show", "HEAD:docs/wiki.md"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("the check found what the description leaves out, so its agent settles that too", done.stdout)
+        self.assertEqual([c.split(".")[0] for c in self.area.calls()][-1:], ["Settle"])
+        home = self.area.git(gamma, "show", "HEAD:docs/wiki.md")  # the description and what settled it, in one checked commit
+        self.assertIn("A stand-in project.", home)
+        self.assertIn("- Snowflake", home)
+        self.assertEqual(self.area.git(gamma, "status", "--porcelain"), "")
         delta = self.repo("delta", {"README.md": "# delta\n"})
         self.assertEqual(self.area.miki("add", str(self.main), str(delta), MIKI_AGENT="false").returncode, 1)
 
@@ -1338,8 +1351,8 @@ class SecondReview(Reviewed):
         draft.write_text("# 2. A draft\n\n## Status\n\nproposed\n\nSlack sends the alerts.\n", encoding="utf-8")  # the person's
         before = self.area.head(self.shop)
         done = self.area.miki("settle", str(self.shop), MIKI_JUDGE=str(self.judge), HOME=str(self.home), FAKE_NO_DECISION="1")
-        self.assertIn("lists Slack under `## Uses`, and no decision in docs/adr/ names it", done.stdout)
-        self.assertEqual(self.area.head(self.shop), before)
+        self.assertIn("docs/adr/002-a-draft.md has changes not committed, so no agent was started", done.stdout)
+        self.assertEqual((self.area.head(self.shop), self.area.calls()), (before, []))
 
     def test_a_reason_under_not_used_names_the_file_itself(self):
         (self.shop / "post.py").write_text("import slack_sdk\n", encoding="utf-8")
@@ -1647,6 +1660,324 @@ class ThirdReview(Reviewed):
         self.assertIn("lists AWS S3 under `## Uses`, which the team writes Amazon S3: write it Amazon S3", self.index().stdout)
         self.settle()
         self.assertIn("- Amazon S3 — the files", (self.shop / "docs" / "wiki.md").read_text(encoding="utf-8"))
+
+class FourthReview(Reviewed):
+    """Each case here is one a fourth outside review found open. Each failure is followed by what a person
+    does next, and both leave the repos as they should be: nothing written outside, nothing lost, nothing
+    committed that the check did not read."""
+
+    def settle(self, **env: str):
+        return self.area.miki("settle", str(self.shop), **{"MIKI_JUDGE": str(self.judge), "HOME": str(self.home), **env})
+
+    def change_alpha(self) -> None:
+        (self.alpha / "docs" / "notes" / "more.md").write_text("# More\n\nM-5 is one more fact.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "One more note")
+
+    def test_raw_as_a_link_to_another_repo_is_never_emptied(self):
+        self.area.start()
+        other = self.repo("other", {"alpha/keep.md": "Keep me.\n"})
+        shutil.rmtree(self.main / "raw")
+        (self.main / "raw").symlink_to(other)
+        self.change_alpha()
+        self.assertNotEqual(self.area.miki("sync", str(self.main)).returncode, 0)
+        self.assertEqual((other / "alpha" / "keep.md").read_text(encoding="utf-8"), "Keep me.\n")
+
+    def test_docs_as_a_link_to_another_repo_is_never_written(self):
+        other = self.repo("other", {"README.md": "# other\n"})
+        gamma = self.repo("gamma", {"README.md": "# gamma\n"})
+        (gamma / "docs").symlink_to(other)
+        self.area.miki("index", str(gamma))
+        self.assertEqual(sorted(p.name for p in other.iterdir()), [".git", "README.md"])
+
+    def test_a_repo_inside_a_copy_is_never_removed(self):
+        self.area.start()
+        self.ingest()
+        nested = self.repo("wiki/raw/alpha/experiment", {"notes.md": "Mine.\n"})
+        self.change_alpha()
+        self.assertNotEqual(self.area.miki("sync", str(self.main)).returncode, 0)
+        self.assertEqual((nested / "notes.md").read_text(encoding="utf-8"), "Mine.\n")
+        self.assertEqual(self.area.git(nested, "log", "--format=%s").strip(), "Start")
+
+    def test_new_makes_nothing_inside_the_wiki(self):
+        self.area.start()
+        target = self.main / "raw" / "alpha" / "experiment"
+        self.assertNotEqual(self.area.miki("new", str(self.main), str(target), "plain", "").returncode, 0)
+        self.assertFalse(target.exists())
+
+    def test_an_ignored_file_the_agent_overwrote_is_put_back(self):
+        self.connect(self.area.root / "team-wiki")
+        (self.shop / ".gitignore").write_text(".env\n", encoding="utf-8")
+        self.area.commit(self.shop, "Connect")
+        (self.shop / ".env").write_text("KEY=mine\n", encoding="utf-8")
+        self.assertEqual(self.settle(FAKE_STRAY=".env").returncode, 1)
+        self.assertEqual((self.shop / ".env").read_text(encoding="utf-8"), "KEY=mine\n")
+        self.assertEqual(self.settle().returncode, 0)  # the retry asks again and commits
+        self.assertEqual((self.shop / ".env").read_text(encoding="utf-8"), "KEY=mine\n")
+
+    def test_a_log_entry_a_person_has_not_committed_starts_no_agent(self):
+        self.connect(self.area.root / "team-wiki")
+        self.area.commit(self.shop, "Connect")
+        log = self.shop / "docs" / "log.md"
+        log.write_text("# Log\n\n- A line of mine.\n", encoding="utf-8")
+        done = self.settle()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("docs/log.md has changes not committed, so no agent was started", done.stdout)
+        self.assertEqual(self.area.calls(), [])
+        self.assertEqual(log.read_text(encoding="utf-8"), "# Log\n\n- A line of mine.\n")
+        self.area.commit(self.shop, "My line")
+        self.assertEqual(self.settle().returncode, 0)
+        self.assertIn("A line of mine.", self.area.git(self.shop, "show", "HEAD:docs/log.md"))
+
+    def test_a_project_with_its_own_miki_json_still_has_its_wiki_watched(self):
+        wiki = self.area.root / "team-wiki"
+        self.connect(wiki)
+        (self.shop / "miki.json").write_text("{}\n", encoding="utf-8")
+        self.area.commit(self.shop, "Connect")
+        done = self.settle(FAKE_STRAY="../team-wiki/evidence.md")
+        self.assertEqual(done.returncode, 1)
+        self.assertFalse((wiki / "evidence.md").exists())
+        self.assertEqual(self.area.git(wiki, "status", "--porcelain"), "?? flags.jsonl\n")  # miki's own log of the flags, and nothing else
+
+    def test_a_refused_settle_is_not_taken_as_settled_on_the_retry(self):
+        wiki = self.area.root / "team-wiki"
+        self.connect(wiki)
+        self.area.commit(self.shop, "Connect")
+        before = self.area.head(self.shop)
+        hook = self.shop / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        self.assertNotEqual(self.settle().returncode, 0)
+        self.assertEqual(self.area.git(self.shop, "diff", "--cached", "--name-only"), "")
+        hook.unlink()
+        done = self.settle()
+        self.assertEqual(done.returncode, 1)  # the answers are written and not committed: a person finishes or puts them back
+        self.assertIn("docs/wiki.md", done.stdout)
+        self.assertEqual(self.area.head(self.shop), before)
+        flags = (wiki / "flags.jsonl").read_text(encoding="utf-8") if (wiki / "flags.jsonl").is_file() else ""
+        self.assertNotIn('"settled"', flags)
+        self.area.git(self.shop, "checkout", "--", ".")
+        self.area.git(self.shop, "clean", "-fdq")
+        self.assertEqual(self.settle().returncode, 0)  # put back, it is asked again and committed
+        self.assertIn('"settled"', (wiki / "flags.jsonl").read_text(encoding="utf-8"))
+
+    def test_a_failed_repair_leaves_nothing_for_the_next_ingest_to_refuse(self):
+        self.area.start()
+        self.ingest()
+        self.change_alpha()
+        self.ingest(1, FAKE_MISTAKE="1", FAKE_FAIL_REPAIR="1")
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain", "--", "wiki", "AGENTS.md", "miki.json"), "")
+        self.ingest()
+        self.assertIn("M-5", self.area.git(self.main, "show", "HEAD:wiki/alpha.md"))
+
+    def test_a_refused_ingest_commit_leaves_nothing_for_the_next_ingest_to_refuse(self):
+        self.area.start()
+        hook = self.main / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        self.assertNotEqual(self.area.miki("ingest", str(self.main)).returncode, 0)
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain", "--", "wiki", "AGENTS.md", "miki.json"), "")
+        hook.unlink()
+        self.ingest()
+        self.assertIn("F-1", self.area.git(self.main, "show", "HEAD:wiki/alpha.md"))
+
+    def test_a_committed_list_of_pages_shows_only_what_is_committed(self):
+        self.connect(self.area.root / "team-wiki")
+        (self.shop / "docs" / "notes").mkdir()
+        (self.shop / "docs" / "notes" / "plan.md").write_text("# Plan\n", encoding="utf-8")
+        self.area.commit(self.shop, "Connect")
+        (self.shop / "docs" / "notes" / "plan.md").write_text("# Secret plan\n", encoding="utf-8")
+        (self.shop / "docs" / "notes" / "private.md").write_text("# Private\n", encoding="utf-8")
+        self.area.git(self.shop, "add", "docs/notes/private.md")
+        self.assertEqual(self.settle().returncode, 0)
+        committed = self.area.git(self.shop, "show", "HEAD:docs/wiki.md")
+        self.assertIn("[Plan](notes/plan.md)", committed)
+        self.assertNotIn("Secret", committed)
+        self.assertNotIn("private", committed)
+        self.assertEqual(self.area.git(self.shop, "diff", "--cached", "--name-only").strip(), "docs/notes/private.md")
+
+    def test_an_answer_inside_the_list_of_pages_is_not_committed(self):
+        self.connect(self.area.root / "team-wiki")
+        self.index()
+        self.area.commit(self.shop, "Connect")
+        before = self.area.head(self.shop)
+        self.assertEqual(self.settle(FAKE_IN_PAGES="1").returncode, 1)
+        self.assertEqual(self.area.head(self.shop), before)
+
+    def test_a_linked_decisions_folder_counts_for_nothing(self):
+        self.say("- Twilio — texts\n")
+        outside = self.area.root / "decisions"
+        shutil.move(str(self.shop / "docs" / "adr"), str(outside))
+        (outside / "002-texts.md").write_text("# 2. Texts\n\n## Status\n\naccepted\n\nTwilio sends them.\n", encoding="utf-8")
+        (self.shop / "docs" / "adr").symlink_to(outside)
+        self.assertIn("lists Twilio under `## Uses`, and no decision in docs/adr/ names it", self.index().stdout)
+
+    def test_a_page_git_is_told_not_to_watch_is_never_published(self):
+        self.area.start()
+        remote = self.area.root / "wiki-remote.git"
+        self.area.git(self.area.root, "init", "-q", "--bare", str(remote))
+        self.area.git(self.main, "remote", "add", "origin", str(remote))
+        self.ingest()
+        self.area.git(self.main, "push", "-q", "-u", "origin", "main")
+        there = self.area.git(remote, "rev-parse", "main").strip()
+        page = self.main / "wiki" / "alpha.md"
+        self.area.git(self.main, "update-index", "--assume-unchanged", "wiki/alpha.md")
+        page.write_text(page.read_text(encoding="utf-8") + "\nA hand edit git does not see.\n", encoding="utf-8")
+        self.change_alpha()
+        self.ingest(1)
+        self.assertEqual(self.area.git(remote, "rev-parse", "main").strip(), there)
+
+    def test_a_page_named_like_a_project_finding_is_still_repaired(self):
+        self.area.start()
+        self.ingest()
+        page = self.main / "wiki" / "what policy rules out.md"
+        page.write_text("# Policy\n\n- The amount is in dollars, F-888. (raw/alpha/docs/notes/orders.md)\n", encoding="utf-8")
+        self.area.commit(self.main, "A page with an odd name")
+        self.ingest()
+        self.assertTrue([call for call in self.area.calls() if call.startswith("Repair.") and "what policy rules out.md" in call])
+        self.assertNotIn("F-888", self.area.wiki_text())
+
+    def test_a_project_git_cannot_read_has_its_copy_put_back_as_committed(self):
+        self.area.start()
+        self.ingest()
+        shutil.move(str(self.alpha), str(self.area.root / "moved"))
+        copy = self.main / "raw" / "alpha" / "docs" / "notes" / "orders.md"
+        copy.write_text(copy.read_text(encoding="utf-8") + "\nF-9: a hand edit of the copy.\n", encoding="utf-8")
+        self.area.miki("ingest", str(self.main))
+        self.assertEqual(copy.read_text(encoding="utf-8"), self.area.git(self.main, "show", "HEAD:raw/alpha/docs/notes/orders.md"))
+        self.assertNotIn("F-9", self.area.git(self.main, "show", "HEAD:raw/alpha/docs/notes/orders.md"))
+
+    def test_a_change_of_someone_s_to_miki_json_is_never_committed_by_add(self):
+        self.area.start()
+        config = self.main / "miki.json"
+        config.write_text(config.read_text(encoding="utf-8").replace('"projects"', '"note": "mine",\n  "projects"', 1), encoding="utf-8")
+        before = self.area.head(self.main)
+        gamma = self.repo("gamma", {"README.md": "# gamma\n"})
+        self.assertNotEqual(self.area.miki("add", str(self.main), str(gamma)).returncode, 0)
+        self.assertEqual(self.area.head(self.main), before)
+        self.assertIn('"note": "mine"', config.read_text(encoding="utf-8"))
+
+    def test_new_and_index_agree(self):
+        self.area.start()
+        template = self.main / "templates" / "noisy"
+        (template / "docs").mkdir(parents=True)
+        (template / "post.py").write_text("import slack_sdk\n", encoding="utf-8")
+        (template / "docs" / "wiki.md").write_text("# {{name}}\n\n## Uses\n", encoding="utf-8")
+        self.area.commit(self.main, "A template")
+        target = self.area.root / "noisy-one"
+        made = self.area.miki("new", str(self.main), str(target), "noisy", "")
+        index = self.area.miki("index", str(target))
+        self.assertEqual(made.returncode == 0, index.returncode == 0, made.stdout + index.stdout)
+
+    def test_a_description_with_no_uses_fails_again_on_the_retry(self):
+        self.area.start()
+        gamma = self.repo("gamma", {"README.md": "# gamma\n"})
+        self.assertEqual(self.area.miki("add", str(self.main), str(gamma), FAKE_NO_USES="1").returncode, 1)
+        self.assertNotEqual(self.area.miki("add", str(self.main), str(gamma)).returncode, 0)
+        self.assertNotIn("## Uses", self.area.git(gamma, "show", "HEAD:docs/wiki.md"))
+
+    def test_a_line_that_was_longer_when_committed_is_not_kept_as_read(self):
+        wiki = self.area.root / "team-wiki"
+        self.connect(wiki)
+        (self.shop / "app.py").write_text("import slack_sdk_extra\n", encoding="utf-8")
+        self.area.commit(self.shop, "Connect")
+        (self.shop / "app.py").write_text("import slack_sdk\n", encoding="utf-8")
+        self.index(MIKI_JUDGE="")
+        flags = [json.loads(line) for line in (wiki / "flags.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([line for flag in flags for line in flag.get("lines", []) if "text" in line], [])
+
+    def test_certain_use_under_not_used_needs_its_own_name_and_its_own_file(self):
+        (self.shop / "post.py").write_text("import slack_sdk\n", encoding="utf-8")
+        home = self.shop / "docs" / "wiki.md"
+        for entry in ("- Slack Archive — sample only in post.py\n", "- Slack — sample only in post.py~\n"):
+            home.write_text("# shop\n\n## Uses\n\n- Snowflake — the orders\n\n## Not used\n\n" + entry, encoding="utf-8")
+            self.assertIn("Slack", self.index(MIKI_JUDGE="").stdout, entry)
+            self.assertNotEqual(self.index(MIKI_JUDGE="").returncode, 0, entry)
+
+    def test_a_team_rule_holds_however_the_name_is_written(self):
+        team = self.area.root / "team"
+        (team / "docs" / "adr").mkdir(parents=True)
+        (team / "docs" / "adr" / "001-files.md").write_text("# 1. Files\n\n## Status\n\naccepted\n\nNot: Amazon S3\n", encoding="utf-8")
+        self.area.git(team, "init", "-q", "-b", "main")
+        self.area.commit(team, "Start")
+        (self.alpha / "docs" / "wiki.md").write_text("# alpha\n\nAn orders app.\n\n## Uses\n\n- Amazon-S3 — files\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Add the pointer")
+        self.area.start()
+        self.area.miki("sync", str(self.main))
+        self.assertIn("raw/alpha/docs/wiki.md uses Amazon S3, which team/ADR-001 rules out", self.area.miki("check", str(self.main)).stdout)
+
+    def test_a_number_a_source_does_not_state_is_found_however_it_is_cited(self):
+        self.area.start()
+        notes = self.alpha / "docs" / "notes"
+        (notes / "10.md").write_text("# Cost\n\nThe cost is 5 cents.\n", encoding="utf-8")
+        (notes / "old screens.md").write_text("# Screens\n\nF-11 is the old screen.\n", encoding="utf-8")
+        (notes / "old orders.md").write_text("# Orders\n\nF-22 is the old order.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Three notes")
+        self.ingest()
+        page = self.main / "wiki" / "alpha.md"
+        kept = page.read_text(encoding="utf-8")
+        for wrong, shown in (("The cost is 10 cents. (raw/alpha/docs/notes/10.md)", "`10`"),
+                             ("The cost is -5 cents. (raw/alpha/docs/notes/10.md)", "`-5`"),
+                             ("F-22 is the old screen. (raw/alpha/docs/notes/old screens.md)", "`F-22`")):  # fmt: skip
+            page.write_text(kept + "\n- " + wrong + "\n", encoding="utf-8")
+            self.assertIn(shown, self.area.miki("check", str(self.main)).stdout, wrong)
+
+    def test_a_fact_from_a_text_file_stays_owed(self):
+        self.area.start()
+        (self.alpha / "docs" / "spec.txt").write_text("F-7 is the spec's id.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "A spec")
+        self.ingest()
+        page = self.main / "wiki" / "alpha.md"
+        page.write_text("".join(line for line in page.read_text(encoding="utf-8").splitlines(True) if "F-7" not in line), encoding="utf-8")
+        self.area.commit(self.main, "A bad edit")
+        self.assertIn("which the wiki stated before and does not now", self.area.miki("check", str(self.main)).stdout)
+
+    def test_a_folder_that_is_not_a_repo_gets_no_flags(self):
+        fake = self.area.root / "fake-wiki"
+        fake.mkdir()
+        (fake / "miki.json").write_text(json.dumps({"projects": {"shop": os.path.relpath(self.shop, fake)}, "ingested": {}}), encoding="utf-8")
+        back = os.path.relpath(fake / "wiki" / "index.md", self.shop)
+        (self.shop / "AGENTS.md").write_text(f"<!-- miki:start -->\nThe team wiki is at `{back}`.\n<!-- miki:end -->\n", encoding="utf-8")
+        (self.shop / "post.py").write_text("import slack_sdk\n", encoding="utf-8")
+        self.index(MIKI_JUDGE="")
+        self.assertFalse((fake / "flags.jsonl").exists())
+
+    def test_a_project_whose_repo_is_gone_is_not_read_from_the_repo_around_it(self):
+        outer = self.repo("outer", {"README.md": "# outer\n", "docs/wiki.md": "# outer\n\nO-1 is the outer repo's.\n\n## Uses\n"})
+        gamma = self.repo("outer/gamma", {"README.md": "# gamma\n", "docs/wiki.md": "# gamma\n\n## Uses\n"})
+        self.area.start()
+        self.assertEqual(self.area.miki("add", str(self.main), str(gamma)).returncode, 0)
+        self.area.miki("sync", str(self.main))
+        shutil.rmtree(gamma / ".git")
+        (gamma / "docs" / "notes").mkdir()
+        (gamma / "docs" / "notes" / "outer.md").write_text("# Outer\n\nO-2 is the outer repo's.\n", encoding="utf-8")
+        self.area.commit(outer, "Take gamma in")
+        done = self.area.miki("sync", str(self.main))
+        self.assertIn("gamma: git cannot read a commit", done.stdout)
+        self.assertFalse((self.main / "raw" / "gamma" / "docs" / "notes" / "outer.md").exists())
+        self.assertEqual(self.area.git(outer, "log", "-1", "--format=%s").strip(), "Take gamma in")
+
+    def test_an_object_git_does_not_have_stops_one_project_only(self):
+        self.area.start()
+        blob = self.area.git(self.alpha, "rev-parse", "HEAD:docs/notes/orders.md").strip()
+        (self.alpha / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+        (self.area.root / "beta" / "docs" / "notes" / "more.md").write_text("# More\n\nB-2 is new.\n", encoding="utf-8")
+        self.area.commit(self.area.root / "beta", "More")
+        done = self.area.miki("sync", str(self.main))
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertTrue((self.main / "raw" / "beta" / "docs" / "notes" / "more.md").is_file())
+
+    def test_a_name_with_a_question_mark_still_leads_to_its_page(self):
+        gamma = self.repo("gamma", {"README.md": "# gamma\n", "docs/what?now.md": "# What now\n"})
+        self.assertNotIn("which is not there", self.area.miki("index", str(gamma)).stdout)
+
+    def test_a_settle_that_writes_only_a_decision_commits_the_list_that_names_it(self):
+        self.connect(self.area.root / "team-wiki")
+        self.say("- Twilio — texts\n")
+        self.area.commit(self.shop, "Connect")
+        self.assertEqual(self.settle(MIKI_JUDGE="").returncode, 0)
+        self.assertEqual(self.area.git(self.shop, "status", "--porcelain"), "")
+        self.assertIn("adr/002-what-the-stand-in-chose.md", self.area.git(self.shop, "show", "HEAD:docs/wiki.md"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,9 @@ pages fresh, so a changed or removed fact is handled.
     FAKE_EDIT_RAW=1        on an ingest, also change a copy in raw/, the sources its pages are checked against
     FAKE_NO_DECISION=1     on a settle, write no decision
     FAKE_FAIL=1            on a settle, write its answers and then exit 1
+    FAKE_FAIL_REPAIR=1     on a repair, exit 1 having changed nothing
+    FAKE_IN_PAGES=1        on a settle, write its answers inside the list of pages miki writes
+    FAKE_NO_USES=1         on a describe, say what the project is and not what it uses
     FAKE_LINK=FILE         on a settle, also replace FILE with a link to ../outside.md
 
 Asked to settle, in a project: it puts the first thing the judge flagged under `## Uses`, each other one
@@ -27,7 +30,8 @@ request = sys.argv[1]
 if request.startswith("Describe."):  # asked in a project, not in the wiki: say what it is and uses, and stop
     home = Path("docs/wiki.md")
     mark = "<!-- miki:pages:start -->"
-    home.write_text(home.read_text(encoding="utf-8").replace(mark, "A stand-in project.\n\n## Uses\n\n" + mark), encoding="utf-8")
+    said = "A stand-in project.\n\n" + ("" if os.environ.get("FAKE_NO_USES") else "## Uses\n\n")
+    home.write_text(home.read_text(encoding="utf-8").replace(mark, said + mark), encoding="utf-8")
     if os.environ.get("MIKI_TEST_DESCRIBED"):
         with open(os.environ["MIKI_TEST_DESCRIBED"], "a", encoding="utf-8") as asked:
             asked.write(Path.cwd().name + "\n")
@@ -42,7 +46,9 @@ if request.startswith("Settle."):
     said += ("\n## Not used\n\n" + "".join(f"- {name} — only named, the stand-in says\n" for name in names[1:])) if names[1:] else ""
     if said:
         text = home.read_text(encoding="utf-8")
-        home.write_text(text.replace(mark, said + "\n" + mark) if mark in text else text + said, encoding="utf-8")
+        inside = os.environ.get("FAKE_IN_PAGES") and mark in text
+        home.write_text(text.replace(mark, mark + "\n" + said) if inside else text.replace(mark, said + "\n" + mark) if mark in text else text + said,
+                        encoding="utf-8")
     found = request.split("The check found: ", 1)[1].split("; ") if "The check found: " in request else []
     for one in found:  # a thing written another way than the team writes it: write it the team's way
         if ", which the team writes " in one:
@@ -70,6 +76,8 @@ if request.startswith("Settle."):
 if os.environ.get("MIKI_TEST_CALLS"):
     with open(os.environ["MIKI_TEST_CALLS"], "a", encoding="utf-8") as calls:
         calls.write(request + "\n")
+if os.environ.get("FAKE_FAIL_REPAIR") and request.startswith("Repair."):
+    sys.exit(1)
 
 if os.environ.get("FAKE_EDIT_RAW") and request.startswith("Ingest."):
     source = sorted(Path("raw").glob("*/docs/wiki.md"))[0]
@@ -83,7 +91,7 @@ for page in [*wiki.glob("*.md"), *(wiki / "projects").glob("*.md")]:
 names = []
 for project in sorted(p for p in Path("raw").iterdir() if p.is_dir() and p.name != "docs"):
     facts = [f"- {line.strip()} ({source.as_posix()})"
-             for source in sorted(project.glob("docs/**/*.md")) if source.name != "status.md"  # what is open is left out
+             for source in sorted([*project.glob("docs/**/*.md"), *project.glob("docs/**/*.txt")]) if source.name != "status.md"  # what is open is left out
              for line in source.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
     if facts:
         if request.startswith("Ingest.") and os.environ.get("FAKE_MISTAKE") and not names:
