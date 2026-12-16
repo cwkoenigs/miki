@@ -296,7 +296,9 @@ out   exit 0, and the file the request was about is there
 - **It works in miki's checkout of the repo** (ADR 016): a `git worktree` of the last commit, in a folder of
   its own. The whole check reads it, miki commits there, and the person's folder is fast-forwarded to that
   commit, only when it is still where the checkout was made from and git committed what the check read
-  (ADR 017). A run that fails is thrown away whole.
+  (ADR 017). Git's staged tree is recorded before commit hooks run and checked against the final commit
+  and its parent. A failed check or a pull request can hand back edits only if the original branch, commit
+  and all affected files still match (ADR 018).
 - **It may change only the files of its request:** in a project, `docs/wiki.md`, `docs/status.md`,
   `docs/log.md` and `docs/adr/NNN-*.md` above 000, and nothing in the project's wiki; in the wiki,
   markdown pages under `wiki/`. miki compares every file before and after, by content, ignored ones too; any
@@ -380,7 +382,9 @@ found the cause under most of what was left: agents wrote in the person's folder
 in miki's own checkout, which the check reads and miki commits, and `FifthReview` holds those cases. A
 sixth found where what landed could differ from what was checked, and where the watch on the wiki could undo
 a person's work; ADR 017 lands only the exact commit that was checked and never writes outside the
-checkout to undo a run, and `SeventhReview` holds those cases.
+checkout to undo a run, and `SeventhReview` holds those cases. A seventh found that direct sync could
+replace a draft, a hook could rewrite a checked commit, and a handoff could overwrite new work. ADR 018
+records the fixes, including the follow-up on filters and omitted sources. `EighthReview` holds the cases.
 
 Two things stay with the person, by choice (ADR 013). The judge does not read a thing again once the
 agent put it under `## Not used`: the reason is the answer, and the diff shows it. A line `evidence.md`

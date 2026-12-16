@@ -56,6 +56,7 @@ Every file in `docs/`, written by `miki index`. Do not edit this list.
 - [15. One commit, one rollback, one name](adr/015-one-commit-one-rollback-one-name.md) — accepted
 - [16. Agents work in a checkout of their own](adr/016-agents-work-in-a-checkout-of-their-own.md) — accepted
 - [17. What lands is what was checked](adr/017-what-lands-is-what-was-checked.md) — accepted
+- [18. Check the source and destination before writing](adr/018-bug-check-before-writing.md) — accepted
 
 ### notes
 

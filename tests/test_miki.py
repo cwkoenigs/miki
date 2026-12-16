@@ -1242,6 +1242,20 @@ class Reviewed(Shop):
         self.area.git(self.shop, "init", "-q", "-b", "main")
         self.area.commit(self.shop, "Start")
 
+    def by_pull_request(self) -> Path:
+        wiki = self.area.root / "team-wiki"
+        self.connect(wiki)
+        data = json.loads((wiki / "miki.json").read_text(encoding="utf-8"))
+        data["by_pull_request"] = ["shop"]
+        (wiki / "miki.json").write_text(json.dumps(data), encoding="utf-8")
+        self.area.commit(wiki, "By pull request")
+        self.area.commit(self.shop, "Connect")
+        remote = self.area.root / "shop-remote.git"
+        self.area.git(self.area.root, "init", "-q", "--bare", str(remote))
+        self.area.git(self.shop, "remote", "add", "origin", str(remote))
+        self.area.git(self.shop, "push", "-q", "-u", "origin", "main")
+        return wiki
+
     def repo(self, name: str, files: dict) -> Path:
         repo = self.area.root / name
         for rel, text in files.items():
@@ -2273,20 +2287,6 @@ class SeventhReview(Reviewed):
     def settle(self, where=None, **env: str):
         return self.area.miki("settle", str(where or self.shop), **{"MIKI_JUDGE": str(self.judge), "HOME": str(self.home), **env})
 
-    def by_pull_request(self) -> Path:
-        wiki = self.area.root / "team-wiki"
-        self.connect(wiki)
-        data = json.loads((wiki / "miki.json").read_text(encoding="utf-8"))
-        data["by_pull_request"] = ["shop"]
-        (wiki / "miki.json").write_text(json.dumps(data), encoding="utf-8")
-        self.area.commit(wiki, "By pull request")
-        self.area.commit(self.shop, "Connect")
-        remote = self.area.root / "shop-remote.git"
-        self.area.git(self.area.root, "init", "-q", "--bare", str(remote))
-        self.area.git(self.shop, "remote", "add", "origin", str(remote))
-        self.area.git(self.shop, "push", "-q", "-u", "origin", "main")
-        return wiki
-
     def change_alpha(self, rel: str = "docs/notes/more.md", text: str = "# More\n\nM-5 is one more fact.\n") -> None:
         (self.alpha / rel).parent.mkdir(parents=True, exist_ok=True)
         (self.alpha / rel).write_text(text, encoding="utf-8")
@@ -2501,6 +2501,501 @@ class SeventhReview(Reviewed):
         self.index()
         kinds = [json.loads(line)["kind"] for line in (wiki / "flags.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertNotIn("settled", kinds)
+
+
+class EighthReview(Reviewed):
+    """The work on both sides of a run: the person's files and the checkout that passed the check."""
+
+    def set_up_shop(self) -> None:
+        self.connect(self.area.root / "team-wiki")
+        self.area.commit(self.shop, "Connect")
+
+    def settle(self, **env: str):
+        return self.area.miki("settle", str(self.shop), MIKI_JUDGE=str(self.judge), HOME=str(self.home), **env)
+
+    def test_sync_does_not_overwrite_an_ignored_file_that_a_new_source_names(self):
+        self.area.start()
+        rel = "docs/notes/brief.md"
+        (self.main / ".gitignore").write_text(f"raw/alpha/{rel}\n", encoding="utf-8")
+        self.area.commit(self.main, "Ignore a draft")
+        draft = self.main / "raw/alpha" / rel
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_text("My draft.\n", encoding="utf-8")
+        (self.alpha / rel).write_text("# Brief\n", encoding="utf-8")
+        self.area.commit(self.alpha, "A new note")
+        done = self.area.miki("sync", str(self.main))
+        self.assertEqual(draft.read_text(encoding="utf-8"), "My draft.\n")
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_a_home_page_removed_during_settle_stays_removed(self):
+        self.set_up_shop()
+        before = self.area.head(self.shop)
+        home = self.shop / "docs/wiki.md"
+        done = self.settle(FAKE_RUN=f"mv '{home}' '{self.shop}/moved.md'")
+        self.assertFalse(home.exists())
+        self.assertEqual(self.area.head(self.shop), before)
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_a_hook_that_edits_and_stages_the_page_cannot_change_the_checked_commit(self):
+        self.set_up_shop()
+        hook = self.shop / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nsed '/^- Slack/d' docs/wiki.md > new-page\nmv new-page docs/wiki.md\ngit add docs/wiki.md\n", encoding="utf-8")
+        hook.chmod(0o755)
+        before = self.area.head(self.shop)
+        done = self.settle()
+        self.assertEqual(self.area.head(self.shop), before, done.stdout)
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_a_new_commit_during_a_failed_settle_is_not_rewritten(self):
+        self.set_up_shop()
+        home = self.shop / "docs/wiki.md"
+        done = self.settle(FAKE_RUN=f"echo 'My edit.' >> '{home}' && git -C '{self.shop}' -c user.name=t -c user.email=t@example.invalid commit -qam Mine", FAKE_IN_PAGES="1")
+        self.assertTrue(home.read_text(encoding="utf-8").endswith("My edit.\n"), done.stdout)
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_sync_preserves_an_untracked_draft_and_an_edited_copy(self):
+        self.area.start()
+        self.ingest()
+        notes = self.main / "raw/alpha/docs/notes"
+        draft, edited = notes / "draft.md", notes / "orders.md"
+        draft.write_text("Not a copy.\n", encoding="utf-8")
+        edited.write_text("My edits.\n", encoding="utf-8")
+        self.area.miki("sync", str(self.main))
+        self.assertTrue(draft.exists())
+        self.assertEqual(edited.read_text(encoding="utf-8"), "My edits.\n")
+
+    def test_a_commit_an_agent_makes_instead_of_leaving_the_edit_is_refused(self):
+        self.set_up_shop()
+        before = self.area.head(self.shop)
+        done = self.settle(FAKE_RUN="git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m Surprise")
+        self.assertEqual(self.area.head(self.shop), before, done.stdout)
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_sync_leaves_a_deleted_project_home_page_alone(self):
+        self.area.start()
+        home = self.alpha / "docs/wiki.md"
+        home.unlink()
+        self.area.miki("sync", str(self.main))
+        self.assertFalse(home.exists())
+
+    def test_a_refused_merge_keeps_even_the_old_list_of_pages(self):
+        self.set_up_shop()
+        self.index()
+        home = self.shop / "docs/wiki.md"
+        before = home.read_bytes()
+        done = self.settle(FAKE_RUN=f"echo 'In progress.' >> '{self.shop}/docs/log.md'")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(home.read_bytes(), before)
+
+    def test_a_staged_rename_out_of_the_record_is_a_change_to_it(self):
+        self.set_up_shop()
+        self.area.git(self.shop, "mv", "docs/log.md", "old.md")
+        done = self.settle()
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.area.calls(), [])
+
+    def test_refresh_preserves_an_authored_link_to_a_note_being_edited(self):
+        self.area.start()
+        home = self.alpha / "docs/wiki.md"
+        note = self.alpha / "docs/notes/orders.md"
+        note.write_text("# Orders\n\nF-999 is revised.\n", encoding="utf-8")
+        link = "[F-999 — revised calculation](notes/orders.md)"
+        home.write_text(home.read_text(encoding="utf-8").replace("## Uses", link + "\n\n## Uses"), encoding="utf-8")
+        before = home.read_bytes()
+        self.area.miki("sync", str(self.main))
+        self.assertEqual(home.read_bytes(), before)
+
+    def test_a_rewritten_wiki_commit_does_not_land_or_get_pushed(self):
+        self.area.start()
+        remote = self.area.root / "remote.git"
+        self.area.git(self.area.root, "init", "-q", "--bare", str(remote))
+        self.area.git(self.main, "remote", "add", "origin", str(remote))
+        self.area.git(self.main, "push", "-qu", "origin", "HEAD")
+        before = self.area.head(self.main)
+        hook = self.main / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\necho '- Unsupported: 888.' >> wiki/index.md\ngit add wiki/index.md\n", encoding="utf-8")
+        hook.chmod(0o755)
+        done = self.area.miki("ingest", str(self.main))
+        self.assertEqual(self.area.head(self.main), before, done.stdout)
+        self.assertEqual(self.area.git(remote, "rev-parse", "main").strip(), before)
+        self.assertNotEqual(done.returncode, 0)
+
+    def test_a_pull_request_is_handed_over_whole_or_not_at_all(self):
+        self.by_pull_request()
+        home, log = self.shop / "docs/wiki.md", self.shop / "docs/log.md"
+        before = log.read_bytes()
+        for commit in (False, True):
+            with self.subTest(commit=commit):
+                action = f"echo 'My edit.' >> '{home}'"
+                if commit:
+                    action += f" && git -C '{self.shop}' -c user.name=t -c user.email=t@example.invalid commit -qam Mine"
+                done = self.settle(FAKE_RUN=action)
+                self.assertNotEqual(done.returncode, 0, done.stdout)
+                self.assertTrue(home.read_text(encoding="utf-8").endswith("My edit.\n"))
+                self.assertEqual(log.read_bytes(), before)
+                self.area.git(self.shop, "restore", "--", "docs/wiki.md")
+
+    def test_a_folder_can_be_replaced_by_a_document_and_back(self):
+        self.area.start()
+        path = self.alpha / "docs/reference"
+        target = self.main / "raw/alpha/docs/reference"
+        path.mkdir()
+        (path / "intro.md").write_text("# Intro\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Start a folder")
+        self.ingest()
+        (path / "intro.md").unlink()
+        path.rmdir()
+        path.write_text("One document.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Just a document")
+        for command in ("sync", "ingest"):
+            done = self.area.miki(command, str(self.main))
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(target.read_bytes(), path.read_bytes())
+        path.unlink()
+        path.mkdir()
+        (path / "intro.md").write_text("# Back\n", encoding="utf-8")
+        self.area.commit(self.alpha, "A folder again")
+        self.ingest()
+        self.assertEqual((target / "intro.md").read_bytes(), b"# Back\n")
+
+    def test_a_heading_does_not_exempt_the_next_paragraph_from_citing_a_source(self):
+        self.area.miki("init", str(self.main))
+        for gap in ("\n", "\n\n"):
+            (self.main / "wiki/index.md").write_text("## Limits" + gap + "Retries are 999.\n", encoding="utf-8")
+            self.assertIn("states `999` and cites no source", self.area.miki("check", str(self.main)).stdout)
+
+    def test_a_citation_uses_the_whole_filename_including_spaces_and_digits(self):
+        self.area.miki("init", str(self.main))
+        (self.main / "raw/docs/prices 2025.md").write_text("B-3 is current.\n", encoding="utf-8")
+        page = self.main / "wiki/index.md"
+        page.write_text("- B-3 is current. (raw/docs/prices 2025.md)\n", encoding="utf-8")
+        found = self.area.miki("check", str(self.main))
+        self.assertEqual(found.returncode, 0, found.stdout)
+        page.write_text("- B-3 costs 999. (raw/docs/prices 2025.md)\n", encoding="utf-8")
+        self.assertIn("states `999`", self.area.miki("check", str(self.main)).stdout)
+
+    def test_a_fact_in_text_with_a_bad_byte_stays_owed(self):
+        self.area.miki("init", str(self.main))
+        (self.main / "raw/docs/team.md").write_bytes(b"B-3 is the team's. caf\xe9\n")
+        page = self.main / "wiki/index.md"
+        page.write_text("# Wiki\n\n- B-3 is the team's. (raw/docs/team.md)\n", encoding="utf-8")
+        self.area.commit(self.main, "Team note and page")
+        self.ingest(MIKI_AGENT="true")
+        page.write_text("# Wiki\n\n- Team. (raw/docs/team.md)\n", encoding="utf-8")
+        self.assertIn("which the wiki stated before and does not now", self.area.miki("check", str(self.main)).stdout)
+
+    def test_a_link_destination_does_not_count_as_stating_a_source_fact(self):
+        self.area.miki("init", str(self.main))
+        (self.main / "raw/docs/team.md").write_text("Q-42 is open.\n", encoding="utf-8")
+        (self.main / "wiki/index.md").write_text("[Team](Q-42)\n", encoding="utf-8")
+        self.assertIn("states `Q-42`, which the wiki does not", self.area.miki("check", str(self.main)).stdout)
+
+    def test_add_retry_reports_an_uncommitted_starter_page(self):
+        self.area.miki("init", str(self.main))
+        project = self.repo("gamma", {"docs/wiki.md": "# gamma\n\n## Uses\n"})
+        hook = project / ".git/hooks/commit-msg"
+        hook.write_text('#!/bin/sh\ngrep -q "Start the status page" "$1" && exit 1\nexit 0\n', encoding="utf-8")
+        hook.chmod(0o755)
+        self.assertNotEqual(self.area.miki("add", str(self.main), str(project)).returncode, 0)
+        hook.unlink()
+        done = self.area.miki("add", str(self.main), str(project))
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("docs/status.md", done.stdout)
+        self.assertIn("?? docs/status.md", self.area.git(project, "status", "--porcelain"))
+
+    def test_ingest_handles_team_documents_changing_between_file_and_folder(self):
+        self.area.miki("init", str(self.main))
+        item = self.main / "raw/docs/reference"
+        item.mkdir()
+        (item / "intro.md").write_text("Intro\n", encoding="utf-8")
+        self.ingest(MIKI_AGENT="true")
+        (item / "intro.md").unlink()
+        item.rmdir()
+        item.write_text("One file.\n", encoding="utf-8")
+        self.ingest(MIKI_AGENT="true")
+        self.assertEqual(self.area.git(self.main, "show", "HEAD:raw/docs/reference"), "One file.\n")
+        item.unlink()
+        item.mkdir()
+        (item / "intro.md").write_text("Another intro\n", encoding="utf-8")
+        self.ingest(MIKI_AGENT="true")
+        self.assertEqual(self.area.git(self.main, "show", "HEAD:raw/docs/reference/intro.md"), "Another intro\n")
+
+    def test_a_team_document_excluded_by_committed_rules_cannot_silently_disappear(self):
+        self.area.miki("init", str(self.main))
+        ignore = self.main / ".gitignore"
+        ignore.write_text("raw/docs/local.md\n", encoding="utf-8")
+        self.area.commit(self.main, "Private notes")
+        before = self.area.head(self.main)
+        ignore.write_text("", encoding="utf-8")
+        (self.main / "raw/docs/local.md").write_text("My note.\n", encoding="utf-8")
+        done = self.area.miki("ingest", str(self.main), MIKI_AGENT="true")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.area.head(self.main), before)
+
+    def test_ingest_accepts_a_copy_synced_despite_a_wiki_ignore_pattern(self):
+        self.area.start()
+        (self.main / ".gitignore").write_text("*.pdf\n", encoding="utf-8")
+        self.area.commit(self.main, "Ignore local PDFs")
+        (self.alpha / "docs/spec.pdf").write_bytes(b"%PDF-1.4\n")
+        self.area.commit(self.alpha, "Spec")
+        self.assertEqual(self.area.miki("sync", str(self.main)).returncode, 0)
+        self.ingest()
+        self.assertIn("raw/alpha/docs/spec.pdf", self.area.git(self.main, "ls-files").split())
+
+    def test_a_refresh_hook_cannot_publish_a_draft_from_the_project(self):
+        self.area.start()
+        notes = self.alpha / "docs/notes"
+        (notes / "new.md").write_text("# New\n\nA new note.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "A new note")
+        draft = notes / "mine.md"
+        draft.write_text("Draft only.\n", encoding="utf-8")
+        hook = self.alpha / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\ngit add docs\n", encoding="utf-8")
+        hook.chmod(0o755)
+        self.ingest()
+        self.assertNotIn("docs/notes/mine.md", self.area.git(self.alpha, "ls-files"))
+        self.assertNotIn("raw/alpha/docs/notes/mine.md", self.area.git(self.main, "ls-files"))
+        self.assertEqual(draft.read_bytes(), b"Draft only.\n")
+
+    def test_a_spaced_citation_does_not_take_facts_from_a_directory_with_its_first_word(self):
+        self.area.miki("init", str(self.main))
+        docs = self.main / "raw/docs"
+        (docs / "prices").mkdir()
+        (docs / "prices/archive.md").write_text("Price: 999.\n", encoding="utf-8")
+        (docs / "prices 2025.md").write_text("Free.\n", encoding="utf-8")
+        page = self.main / "wiki/index.md"
+        page.write_text("Price: 999. (raw/docs/prices 2025.md)\n", encoding="utf-8")
+        self.assertIn("states `999`", self.area.miki("check", str(self.main)).stdout)
+
+    def test_case_only_rename_keeps_the_document_in_the_same_ingest(self):
+        self.area.start()
+        guide = self.alpha / "docs/Guide.md"
+        guide.write_text("# Guide\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Guide")
+        self.ingest()
+        self.area.git(self.alpha, "mv", "docs/Guide.md", "docs/temp.md")
+        self.area.git(self.alpha, "mv", "docs/temp.md", "docs/guide.md")
+        self.area.commit(self.alpha, "Use lower case")
+        self.ingest()
+        tree = self.area.git(self.main, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+        self.assertIn("raw/alpha/docs/guide.md", tree)
+        self.assertNotIn("raw/alpha/docs/Guide.md", tree)
+
+    def test_sync_and_ingest_compare_raw_bytes_even_when_a_clean_filter_hides_the_edit(self):
+        self.area.start()
+        self.ingest()
+        rel = "raw/alpha/docs/notes/orders.md"
+        copy = self.main / rel
+        (self.main / ".gitattributes").write_text(f"{rel} filter=notes\n", encoding="utf-8")
+        self.area.git(self.main, "config", "filter.notes.clean", "sed 's/draft/cents/g'")
+        self.area.commit(self.main, "Filter draft lines")
+        mine = copy.read_bytes().replace(b"cents", b"draft")
+        copy.write_bytes(mine)
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain"), "")
+        (self.alpha / "docs/notes/orders.md").write_text("# Updated\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Update orders")
+        for command in ("sync", "ingest"):
+            with self.subTest(command=command):
+                done = self.area.miki(command, str(self.main))
+                self.assertEqual(copy.read_bytes(), mine)
+                self.assertNotEqual(done.returncode, 0)
+
+    def test_a_hidden_home_page_edit_is_not_a_generated_list(self):
+        self.set_up_shop()
+        (self.shop / ".gitattributes").write_text("docs/wiki.md filter=private\n", encoding="utf-8")
+        self.area.git(self.shop, "config", "filter.private.clean", "sed 's/meal/feed/g'")
+        self.area.commit(self.shop, "Filter a local edit")
+        home = self.shop / "docs/wiki.md"
+        mine = home.read_bytes().replace(b"feed", b"meal")
+        done = self.settle(FAKE_IN_PAGES="1", FAKE_RUN=f"sed -i.bak 's/feed/meal/g' '{home}'")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(home.read_bytes(), mine)
+
+    def test_a_missing_spaced_document_cannot_turn_into_a_folder_citation(self):
+        self.area.miki("init", str(self.main))
+        docs = self.main / "raw/docs"
+        (docs / "prices").mkdir()
+        (docs / "prices/archive.md").write_text("Price: 999.\n", encoding="utf-8")
+        page = self.main / "wiki/index.md"
+        page.write_text("Price: 999. (raw/docs/prices today.md)\n", encoding="utf-8")
+        self.assertIn("which is gone", self.area.miki("check", str(self.main)).stdout)
+
+    def test_add_cannot_commit_a_private_draft_through_a_hook(self):
+        self.area.miki("init", str(self.main))
+        project = self.repo("gamma", {"docs/log.md": "# Log\n", "docs/wiki.md": "# Gamma\n\n## Uses\n"})
+        draft = project / "docs/notes/private.md"
+        draft.parent.mkdir()
+        draft.write_text("Not for the wiki.\n", encoding="utf-8")
+        hook = project / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\ngit add docs\n", encoding="utf-8")
+        hook.chmod(0o755)
+        done = self.area.miki("add", str(self.main), str(project))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("private.md", self.area.git(project, "ls-tree", "-r", "--name-only", "HEAD"))
+        self.assertEqual(draft.read_bytes(), b"Not for the wiki.\n")
+        self.ingest()
+        self.assertNotIn("private.md", self.area.git(self.main, "ls-files"))
+
+    def test_sync_then_ingest_of_a_case_only_rename_with_new_text(self):
+        self.area.start()
+        guide = self.alpha / "docs/Guide.md"
+        guide.write_text("# Guide\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Guide")
+        self.ingest()
+        self.area.git(self.alpha, "mv", "docs/Guide.md", "docs/temp.md")
+        self.area.git(self.alpha, "mv", "docs/temp.md", "docs/guide.md")
+        (self.alpha / "docs/guide.md").write_text("# Revised\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Use lower case and revise")
+        for _ in range(2):
+            done = self.area.miki("sync", str(self.main))
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.ingest()
+        self.assertIn("raw/alpha/docs/guide.md", self.area.git(self.main, "ls-tree", "-r", "--name-only", "HEAD").splitlines())
+        self.assertEqual(self.area.git(self.main, "show", "HEAD:raw/alpha/docs/guide.md"), "# Revised\n")
+        done = self.area.miki("sync", str(self.main))  # the old casing is no longer tracked
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.area.git(self.main, "status", "--porcelain"), "")
+
+    def test_a_missing_document_in_a_pair_of_citations_is_not_a_folder(self):
+        self.area.miki("init", str(self.main))
+        docs = self.main / "raw/docs"
+        (docs / "prices").mkdir()
+        (docs / "prices/archive.md").write_text("Price: 999.\n", encoding="utf-8")
+        (docs / "terms.md").write_text("Payment terms.\n", encoding="utf-8")
+        for join in (" and ", ", ", "; ", " or "):
+            text = "Price: 999. (raw/docs/prices today.md" + join + "raw/docs/terms.md)\n"
+            (self.main / "wiki/index.md").write_text(text, encoding="utf-8")
+            self.assertIn("prices today.md, which is gone", self.area.miki("check", str(self.main)).stdout)
+
+    def test_a_pull_request_includes_the_checked_edit_even_when_a_filter_hides_it(self):
+        self.by_pull_request()
+        self.say("- Spock — messages\n")
+        self.index()
+        (self.shop / ".gitattributes").write_text("docs/wiki.md filter=local\n", encoding="utf-8")
+        self.area.commit(self.shop, "Start with a current list")
+        self.area.git(self.shop, "config", "filter.local.clean", "sed s/Slack/Spock/g")
+        agent = self.area.root / "edit.sh"
+        agent.write_text("#!/bin/sh\nsed 's/Spock/Slack/g' docs/wiki.md > new && mv new docs/wiki.md\n", encoding="utf-8")
+        agent.chmod(0o755)
+        done = self.settle(MIKI_AGENT=str(agent))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("- Slack", (self.shop / "docs/wiki.md").read_text(encoding="utf-8"))
+
+    def test_a_staged_team_document_rename_can_also_change_its_text(self):
+        self.area.miki("init", str(self.main))
+        doc = self.main / "raw/docs/Guide.md"
+        doc.write_text("Old\n", encoding="utf-8")
+        self.ingest(MIKI_AGENT="true")
+        self.area.git(self.main, "mv", "raw/docs/Guide.md", "raw/docs/temp.md")
+        self.area.git(self.main, "mv", "raw/docs/temp.md", "raw/docs/guide.md")
+        (self.main / "raw/docs/guide.md").write_text("Updated\n", encoding="utf-8")
+        self.area.git(self.main, "add", "raw/docs/guide.md")
+        self.ingest(MIKI_AGENT="true")
+        self.assertIn("raw/docs/guide.md", self.area.git(self.main, "ls-tree", "-r", "--name-only", "HEAD").splitlines())
+        self.assertEqual(self.area.git(self.main, "show", "HEAD:raw/docs/guide.md"), "Updated\n")
+
+    def test_a_generated_only_list_is_committed_when_sync_reads_the_project(self):
+        self.area.start()
+        (self.alpha / "docs/notes/later.md").write_text("# Later\n\nA later note.\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Later")
+        self.area.miki("index", str(self.alpha))
+        self.assertEqual(self.area.miki("sync", str(self.main)).returncode, 0)
+        self.assertIn("notes/later.md", self.area.git(self.alpha, "show", "HEAD:docs/wiki.md"))
+
+    def test_directory_prefix_never_proves_a_missing_apostrophe_citation(self):
+        self.area.miki("init", str(self.main))
+        docs = self.main / "raw/docs"
+        (docs / "Manager").mkdir()
+        (docs / "Manager/archive.md").write_text("Price: 999.\n", encoding="utf-8")
+        (docs / "terms.md").write_text("Payment terms.\n", encoding="utf-8")
+        page = self.main / "wiki/index.md"
+        page.write_text("Price: 999. (raw/docs/Manager's Guide.md and raw/docs/terms.md)\n", encoding="utf-8")
+        self.assertIn("which is gone", self.area.miki("check", str(self.main)).stdout)
+        (docs / "Manager's Guide.md").write_text("Price: 999.\n", encoding="utf-8")
+        done = self.area.miki("check", str(self.main))
+        self.assertEqual(done.returncode, 0, done.stdout)
+
+    def test_two_sources_joined_by_a_plus_are_distinct(self):
+        self.area.miki("init", str(self.main))
+        for name in ("policy", "terms"):
+            (self.main / f"raw/docs/{name}.md").write_text("Price: 999.\n", encoding="utf-8")
+        (self.main / "wiki/index.md").write_text("Price: 999. (raw/docs/policy.md + raw/docs/terms.md)\n", encoding="utf-8")
+        done = self.area.miki("check", str(self.main))
+        self.assertEqual(done.returncode, 0, done.stdout)
+
+    def test_sync_can_reverse_its_own_deletion_before_ingest(self):
+        self.area.start()
+        self.ingest()
+        path = self.alpha / "docs/notes/orders.md"
+        original = path.read_bytes()
+        path.unlink()
+        self.area.commit(self.alpha, "Remove note")
+        self.assertEqual(self.area.miki("sync", str(self.main)).returncode, 0)
+        path.write_bytes(original)
+        self.area.commit(self.alpha, "Restore note")
+        done = self.area.miki("sync", str(self.main))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((self.main / "raw/alpha/docs/notes/orders.md").read_bytes(), original)
+
+    def test_a_synced_case_only_rename_can_be_deleted_before_ingest(self):
+        self.area.start()
+        (self.alpha / "docs/Guide.md").write_text("# Guide\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Guide")
+        self.ingest()
+        self.area.git(self.alpha, "mv", "docs/Guide.md", "docs/temp.md")
+        self.area.git(self.alpha, "mv", "docs/temp.md", "docs/guide.md")
+        (self.alpha / "docs/guide.md").write_text("# Revised\n", encoding="utf-8")
+        self.area.commit(self.alpha, "Rename guide")
+        self.assertEqual(self.area.miki("sync", str(self.main)).returncode, 0)
+        (self.alpha / "docs/guide.md").unlink()
+        self.area.commit(self.alpha, "Remove guide")
+        done = self.area.miki("sync", str(self.main))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse((self.main / "raw/alpha/docs/guide.md").exists())
+
+    def test_sync_follows_a_change_to_the_case_of_a_directory(self):
+        self.area.start()
+        (self.alpha / "docs/API").mkdir()
+        (self.alpha / "docs/API/intro.md").write_text("# Intro\n", encoding="utf-8")
+        self.area.commit(self.alpha, "API")
+        self.ingest()
+        self.area.git(self.alpha, "mv", "docs/API", "docs/temp")
+        self.area.git(self.alpha, "mv", "docs/temp", "docs/api")
+        self.area.commit(self.alpha, "Lowercase")
+        done = self.area.miki("sync", str(self.main))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("api", [p.name for p in (self.main / "raw/alpha/docs").iterdir()])
+        self.ingest()
+        self.assertIn("raw/alpha/docs/api/intro.md", self.area.git(self.main, "ls-files").split())
+
+    def test_sync_removes_a_generated_link_to_a_discarded_draft(self):
+        self.area.start()
+        before = self.area.head(self.alpha)
+        draft = self.alpha / "docs/notes/draft.md"
+        draft.write_text("# Draft\n", encoding="utf-8")
+        self.area.miki("index", str(self.alpha))
+        home = self.alpha / "docs/wiki.md"
+        self.assertIn("notes/draft.md", home.read_text(encoding="utf-8"))
+        draft.unlink()
+        self.assertEqual(self.area.miki("sync", str(self.main)).returncode, 0)
+        self.assertNotIn("notes/draft.md", home.read_text(encoding="utf-8"))
+        self.assertEqual(self.area.head(self.alpha), before)
+
+    def test_sync_recognizes_the_exact_page_index_generated_from_committed_docs(self):
+        self.area.start()
+        home = self.alpha / "docs/wiki.md"
+        page = self.alpha / "docs/notes/added.md"
+        page.write_text("# 2. Added\n\nA note.\n", encoding="utf-8")
+        link = "[ADR 002: Added](notes/added.md)"
+        home.write_text(home.read_text(encoding="utf-8").replace("## Uses", link + "\n\n## Uses"), encoding="utf-8")
+        self.area.commit(self.alpha, "New note and a label the note does not use")
+        self.area.miki("index", str(self.alpha))
+        generated = home.read_text(encoding="utf-8")
+        self.assertNotIn(link, generated)
+        self.assertIn("- [2. Added](notes/added.md)", generated)
+        done = self.area.miki("sync", str(self.main))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.area.git(self.alpha, "show", "HEAD:docs/wiki.md"), generated)
 
 
 if __name__ == "__main__":

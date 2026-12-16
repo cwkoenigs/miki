@@ -1,5 +1,13 @@
 # Status
 
+**2026-12-16** — Review 12 approved with no critical or high findings. All 246 tests passed.
+The real-agent proof caught all three planted dependencies without flagging examples. After
+the final fixes, a replay verified all 18 committed documents against the wiki copies. A second
+ingest started no agent and made no commit. See [ADR 018](adr/018-bug-check-before-writing.md)
+for the fixes and what was verified.
+
+These results cover sample projects. No connected projects were settled as part of this run.
+
 ## Known wrong
 
 - The judge on its own found 1 of 3 used things in the first proof; evidence.md now finds them first. Measure the judge alone again after more training.
