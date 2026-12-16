@@ -35,7 +35,8 @@ Follow it.
 
 1. Ask for what you do not have: the folder for the new repo, its type, and one line on what it
    does and for whom. To see the types, run `miki new WIKI <folder>` with no type: it prints them.
-   `plain` is docs only.
+   `plain` is docs only. A wiki starts with `analysis`, `ml-pipeline`, `python-cli`,
+   `python-package` and `streamlit-app`.
 2. Run `miki new WIKI <folder> <type> "<the one line>"`. It takes about a second and starts no
    agent. It makes the repo from the wiki's `templates/<type>/`, starts git, writes the README,
    the home page, the log and the status page, and connects the repo to the wiki.

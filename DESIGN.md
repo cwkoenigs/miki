@@ -59,6 +59,7 @@ miki
 │   ├── git init
 │   ├── put                          AGENTS.md from rules.md, CLAUDE.md, miki.json,
 │   │                                wiki/index.md, raw/docs/, tools.md
+│   ├── copy                         templates/, the kit's five types, when the wiki has none
 │   └── commit                       "Start the wiki"
 ├── install MAIN [JUDGE]             set one machine up
 │   ├── link                         ~/.local/bin/miki and ~/.claude/skills/miki
@@ -168,7 +169,7 @@ my-wiki/
 ├── tools.md             everyday tools no project is asked about
 ├── findings.jsonl       each finding, and whether the repair fixed it
 ├── flags.jsonl          each thing the judge flagged, and how it was settled
-├── templates/           one folder for each type of new project
+├── templates/           one folder for each type of new project, the kit's five to start
 ├── raw/                 read-only copies: written by miki, never edited
 │   ├── <project>/       a project's committed docs/ and prose
 │   └── docs/            documents that belong to no project

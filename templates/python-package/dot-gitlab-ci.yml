@@ -1,0 +1,10 @@
+stages: [check]
+
+test:
+  stage: check
+  image: ghcr.io/astral-sh/uv:python3.12-bookworm
+  script:
+    - uv sync
+    # JSON strings are valid YAML double-quoted scalars, so any command stays one string
+    - "uv run pytest -q"
+    - "uv run ruff check ."

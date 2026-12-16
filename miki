@@ -141,7 +141,9 @@ def init(main: Path) -> None:
     put(main / "raw" / "docs" / ".keep", "")
     if not (main / TOOLS).is_file():  # the team's own list from then on
         put(main / TOOLS, (KIT / TOOLS).read_text(encoding="utf-8"))
-    commit(main, "Start the wiki", "AGENTS.md", "CLAUDE.md", "miki.json", "wiki", "raw/docs/.keep", TOOLS)
+    if not (main / "templates").is_dir():  # the types of project miki new makes: the team's own from then on
+        shutil.copytree(KIT / "templates", main / "templates", ignore=shutil.ignore_patterns(".DS_Store", "__pycache__"))
+    commit(main, "Start the wiki", "AGENTS.md", "CLAUDE.md", "miki.json", "wiki", "raw/docs/.keep", TOOLS, "templates")
 
 
 def install(main: Path, bundle: Path | None = None) -> int:

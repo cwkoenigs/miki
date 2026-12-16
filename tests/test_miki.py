@@ -104,6 +104,19 @@ class New(MikiTest):
         self.ingest()  # and the wiki reads it like any other project
         self.assertIn("## feed-model", (self.main / "wiki" / "status.md").read_text(encoding="utf-8"))
 
+    def test_a_new_wiki_has_the_kits_five_types_and_keeps_the_teams_changes(self):
+        kit = sorted(p.relative_to(TESTS.parent / "templates").as_posix() for p in (TESTS.parent / "templates").rglob("*") if p.is_file())
+        self.assertEqual(self.area.git(self.main, "ls-files", "templates").split(), ["templates/" + f for f in kit])  # committed with the wiki
+        self.assertNotIn("canon", "".join(p.read_text(encoding="utf-8") for p in (self.main / "templates").rglob("*") if p.is_file()))
+        ours = self.main / "templates" / "python-cli" / "pyproject.toml"
+        ours.write_text(ours.read_text(encoding="utf-8") + "# ours\n", encoding="utf-8")
+        self.assertEqual(self.area.miki("init", str(self.main)).returncode, 0)
+        self.assertTrue(ours.read_text(encoding="utf-8").endswith("# ours\n"))
+        done = self.area.miki("new", str(self.main), str(self.made), "python-cli", "Feed use per barn")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("src/feed_model/cli.py", self.area.git(self.made, "ls-files").split())
+        self.assertIn('feed-model = "feed_model.cli:app"', (self.made / "pyproject.toml").read_text(encoding="utf-8"))
+
     def test_plain_needs_no_template(self):
         done = self.area.miki("new", str(self.main), str(self.made), "plain", "Notes on feed")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -127,7 +140,7 @@ class New(MikiTest):
     def test_an_unknown_type_or_a_folder_that_is_there_changes_nothing(self):
         done = self.area.miki("new", str(self.main), str(self.made), "website")
         self.assertEqual(done.returncode, 2)
-        self.assertIn("The types are: plain, tool.", done.stdout)
+        self.assertIn("The types are: plain, analysis, ml-pipeline, python-cli, python-package, streamlit-app, tool.", done.stdout)
         self.assertFalse(self.made.exists())
         before = self.area.head(self.alpha)
         done = self.area.miki("new", str(self.main), str(self.alpha), "tool")
