@@ -1,6 +1,7 @@
 # How miki is built
 
-Three trees: what miki believes, how each command runs, and where everything lives. The README says how
+Three trees: what miki believes, how each command runs, and where everything lives. Then the contract:
+what each part hands the next, so a part can be replaced without reading the others. The README says how
 to use miki. This page says why it has the shape it has, so that a change can be held against it.
 
 ## The belief
@@ -104,7 +105,7 @@ miki
 │       ├── is_settled               on either list, or on the wiki's tools.md
 │       ├── pick                     up to eight lines, the kinds taking turns
 │       ├── scores                   judge.py, a program of its own, rates each line
-│       ├── keep_flags               the wiki's flags.jsonl: a new flag, or how an old one was settled
+│       ├── keep_flags               the project's wiki's flags.jsonl: a new flag, or how one was settled
 │       └── print                    the five it is most sure of, two lines each
 ├── settle PROJECT                   settle what the judge flagged
 │   ├── judged                       as unlisted reads it: no flag, no agent
@@ -201,7 +202,7 @@ my-project/
 ~/
 ├── .local/bin/miki              a link to the kit's command
 ├── .claude/skills/miki          a link to the kit's skill
-├── .miki                        one line: the wiki's folder
+├── .miki                        one line: the wiki's folder, for the skill
 └── .config/miki/judge.json      the folder of the trained judge
 ```
 
@@ -213,3 +214,108 @@ judge-out/<name>/all/
 ├── judge.json           its Python, its cut-off, how many lines it reads, other spellings
 └── names.json           the names it was trained on
 ```
+
+## The contract
+
+The idea has four parts. They meet at files and at two small programs, never by one part's code calling
+another's. A part can be swapped for anything that keeps its side of the line it sits on.
+
+```text
+the idea
+├── scaffold        makes a project in the team's shape
+├── record          the project writes down what it is, uses and decides
+├── judge           checks what the record says it uses against the code
+└── wiki            gathers every project's record
+```
+
+```text
+a scaffold  ──►  a project's repo  ──►  miki  ──►  the wiki repo
+                        ▲                │
+                    the agent        the judge
+```
+
+### 1. A project's repo: what a scaffold leaves and miki reads
+
+```text
+<project>/                   a git repo: miki reads only what is committed
+├── AGENTS.md                miki's block between its two markers: the rules for the record
+├── CLAUDE.md                two lines that lead to the block and to the status page
+└── docs/
+    ├── wiki.md              the home page
+    │   ├── # <name>         then what the project is, in a sentence or two
+    │   ├── ## Uses          - Name — what for
+    │   ├── ## Not used      - Name — why it is named, and where
+    │   ├── ## Key docs      links
+    │   └── ## Pages         miki's own, between its two markers
+    ├── status.md            ## Waiting on <name>, ## Known wrong, ## Next: one line each
+    ├── log.md               - YYYY-MM-DD — what changed, and why
+    ├── notes/               one fact to a file
+    └── adr/NNN-name.md      # title, ## Status, then proposed, accepted, superseded or rejected
+```
+
+- **A scaffold owes one thing:** a git repo. `miki add` then writes the block, the two lines, the status page,
+  the log and the template for a decision.
+- **A scaffold may do one more:** write `docs/wiki.md` with the name, what the project is, and `## Uses`.
+  Then no agent is asked to describe the project. This is where a scaffold says what it brings.
+- **miki assumes nothing else.** It never runs the project, imports it, or reads what git ignores.
+- **The check:** `miki index <project>` prints each thing that breaks this shape, and exits 0 when nothing does.
+
+### 2. The judge: lines in, scores out
+
+```text
+in    {"lines": {"<name>": ["<file>: <a line that names it>", ...]}}     on stdin
+out   {"scores": {"<name>": [0 to 1 for each line]}}                     the last line it prints
+```
+
+- **The judge knows nothing of miki.** It is a program in a folder with its model, `judge.json` and `names.json`.
+- **miki assumes one score for each line.** Any other answer is thrown away, and the check goes on without it.
+- **Its record** is `flags.jsonl` in the project's wiki, the one its block leads to and that lists it: one line when a thing is flagged (`date`, `project`, `name`,
+  `score`, `lines`) and one when it is settled (`how`). That file is what the judge is trained on next.
+
+### 3. The agent: one request, in a repo
+
+```text
+in    one request as the last word of a command, started in the repo's folder
+out   exit 0, and the file the request was about is there
+```
+
+- **Four requests:** `Describe.` in a project, `Settle.` in a project, `Ingest.` and `Repair.` in the wiki.
+- **It may find, read and write files,** and nothing else. Its rules are the repo's `AGENTS.md`.
+- **miki trusts none of it:** what the agent wrote is checked by plain code, or by the judge, before a commit.
+
+### 4. The wiki repo: what miki keeps and people read
+
+```text
+<wiki>/
+├── miki.json                projects (name and folder), what was ingested, what stays open
+├── templates/<type>/        what `miki new` copies: dot-x, __package__, {{name}}, {{package}}, {{purpose}}
+├── raw/<project>/           a read-only copy of each project's committed docs
+├── wiki/                    the pages
+├── flags.jsonl              the judge's record
+└── findings.jsonl           each wrong page, and whether the repair fixed it
+```
+
+- **The check:** `miki check <wiki>` prints what does not match its sources.
+
+### Where the code broke this, and the proof
+
+Found while writing this page, and fixed the same day, 2026-12-15:
+
+1. **A project fresh from `miki new` failed its own check.** The judge read miki's block in `AGENTS.md`, whose
+   examples name ds-next. The judge now skips the block.
+2. **`miki index` wrote to a wiki that did not know the project.** It logged flags to the wiki in `~/.miki`.
+   A project's wiki is now the one its block leads to, and only when that wiki lists it.
+3. **A scaffold could not say what it brings.** Each of the five now writes the home page, with `## Uses`
+   already true, so a new project passes `miki index` at once and no agent is asked to describe it.
+4. **Nothing ran the four parts as one.** The challenge's `proof` mode does now: three projects from three
+   scaffolds, code that uses one thing and only names another, then record, check, settle and ingest,
+   scored against what was planted.
+
+The first clean proof, 2026-12-15, `results/miki-kit-proof-20261215-1922-third.json` in the challenge: every
+project passed its check when made and after its change, every used thing reached its Uses list and the
+wiki, nothing only named was listed, the projects' tests passed, and the wiki in `~/.miki` was not written
+to. Three minutes, four agent calls: one record for each project and one ingest.
+
+**The weak part it shows is the judge.** On its own it found 1 of the 3 used things: Slack, not Snowflake
+(`import snowflake.connector` scored 0.005) and not Amazon S3. The agent's record carried the run, so the
+judge is a check behind the agent, not the finder. That is what to work on next, measured by this proof.

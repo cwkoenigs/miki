@@ -15,5 +15,6 @@ written goes on the same line.
 - Python — also Python 3
 - pip — also pipx
 - uv
+- Hatch — also hatchling
 - Node.js — also Node
 - npm

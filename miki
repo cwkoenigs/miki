@@ -224,6 +224,8 @@ def new(main: Path, project: Path, kind: str, purpose: str) -> int:
             continue
         for mark, value in said.items():
             text = text.replace(mark, value)
+        if target == project / POINTER and not purpose:
+            text = re.sub(r"\n{3,}", "\n\n", text)  # the home page's line for the purpose, left empty
         target.write_text(text, encoding="utf-8")
         shutil.copymode(source, target)
     project.mkdir(parents=True, exist_ok=True)
@@ -733,11 +735,16 @@ def mentions(project: Path, names: set[str], files: set[str], also: dict) -> dic
         if "\x00" in text[:1024]:
             continue
         lines, where = text.splitlines(), kind(rel)
+        if rel == "AGENTS.md" and START in text and END in text:  # miki's block: its rules name examples, not what the project uses
+            first, last = text[: text.index(START)].count("\n"), text[: text.index(END)].count("\n")
+            lines = lines[:first] + [""] * (last - first + 1) + lines[last + 1 :]
         for at, line in enumerate(lines):
             words, hit = TOKEN.findall(line.lower()), set()
-            for a in range(len(words)):
-                for b in range(a + 1, min(a + longest, len(words)) + 1):
-                    hit |= lookup.get(" ".join(words[a:b]), set())
+            dotted = [part for word in words for part in word.split(".") if part]  # `snowflake.connector` names Snowflake
+            for seq in (words, dotted) if dotted != words else (words,):
+                for a in range(len(seq)):
+                    for b in range(a + 1, min(a + longest, len(seq)) + 1):
+                        hit |= lookup.get(" ".join(seq[a:b]), set())
             for name in hit:
                 around = " ".join(near.strip() for near in lines[max(0, at - 1) : at + 2])[:400]
                 found.setdefault(name, []).append({"file": rel, "line": at + 1, "kind": where, "text": f"{rel}: {around}"})
@@ -817,7 +824,7 @@ def of_others(project: Path) -> list[str]:
     """What a project says it uses of another project in the wiki, and that project does not have. On a line
     under `## Uses`, the brackets right after the name hold it, each thing in code font:
     `- ds-next (`ds-next mcp`) — what for`. Each is looked for, as text, in the other project's committed files."""
-    wiki, home = team_wiki(), project / POINTER
+    wiki, home = wiki_of(project), project / POINTER
     if wiki is None or not (wiki / "miki.json").is_file() or not home.is_file():
         return []
     others = {name: (wiki / path).resolve() for name, path in config(wiki)["projects"].items() if name != project.name}
@@ -833,13 +840,18 @@ def of_others(project: Path) -> list[str]:
     return found
 
 
-def team_wiki() -> Path | None:
-    """The wiki this machine uses, as `miki install` noted it in ~/.miki."""
-    try:
-        wiki = Path((Path.home() / ".miki").read_text(encoding="utf-8").strip())
-    except OSError:
+def wiki_of(project: Path) -> Path | None:
+    """The wiki a project is connected to: the one miki's block in its AGENTS.md leads to, when that wiki
+    lists the project. None for a project no wiki knows, so nothing is read from or written to a wiki for it."""
+    agents = project / "AGENTS.md"
+    text = agents.read_text(encoding="utf-8") if agents.is_file() else ""
+    if START not in text or END not in text:
         return None
-    return wiki if wiki.is_dir() else None
+    link = re.search(r"The team wiki is at `([^`\n]+)`", text[text.index(START) : text.index(END)])
+    wiki = (project / link.group(1)).resolve().parent.parent if link else None
+    if wiki is None or not (wiki / "miki.json").is_file():
+        return None
+    return wiki if project.resolve() in {(wiki / path).resolve() for path in config(wiki)["projects"].values()} else None
 
 
 def judged(project: Path, files: set[str]) -> tuple[list[str], list[tuple[float, str, list[dict]]], str, object]:
@@ -861,7 +873,7 @@ def judged(project: Path, files: set[str]) -> tuple[list[str], list[tuple[float,
     bundle, settings, names = installed
     also = settings.get("aliases", {})
     tools: list[tuple[str, str]] = []
-    wiki = team_wiki()
+    wiki = wiki_of(project)
     if wiki:  # the team's own names: what every project in the wiki says it uses
         names = [*names, *(name for page in sorted(wiki.glob(f"raw/*/{POINTER}")) for name in uses(page.read_text(encoding="utf-8")))]
         if (wiki / TOOLS).is_file():  # and the everyday tools, which are settled there once for every project
@@ -895,8 +907,8 @@ def keep_flags(project: Path, rated: list[tuple[float, str, list[dict]]], how) -
     a project, with its score and the lines that showed it, and one line when that thing is settled, with the
     list that settled it, or `gone` when the code no longer shows it. A flag that is still open is not written
     again. The text of a line is kept only from a file the project has committed, as raw/ holds only what is
-    committed. Nothing is written on a machine with no wiki noted."""
-    wiki = team_wiki()
+    committed. Nothing is written for a project no wiki lists."""
+    wiki = wiki_of(project)
     if wiki is None:
         return
     log, waiting = wiki / FLAGS, {}
@@ -961,7 +973,7 @@ def settle(project: Path) -> int:
         print(f"{name}: " + ("left open" if name in still else SETTLED.get(how(name), "no longer flagged")))
     print("\n".join(found), end="\n" if found else "")
     strayed = sorted(line[3:] for line in set(git(project, "status", "--porcelain").stdout.splitlines()) - before if line[3:] not in ours)
-    wiki = team_wiki()
+    wiki = wiki_of(project)
     by_pull_request = bool(wiki and (wiki / "miki.json").is_file() and project.name in config(wiki).get(BY_PR, []))
     if strayed:
         print(f"The agent also changed {', '.join(strayed)}, which it was not asked to. Nothing was committed.")

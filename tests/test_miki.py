@@ -116,6 +116,9 @@ class New(MikiTest):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("src/feed_model/cli.py", self.area.git(self.made, "ls-files").split())
         self.assertIn('feed-model = "feed_model.cli:app"', (self.made / "pyproject.toml").read_text(encoding="utf-8"))
+        home = (self.made / "docs" / "wiki.md").read_text(encoding="utf-8")
+        self.assertTrue(home.startswith("# feed-model\n\nFeed use per barn\n\n## Uses\n\n- GitLab — "), home)  # the scaffold says what it brings
+        self.assertIn("## Pages", home)
 
     def test_plain_needs_no_template(self):
         done = self.area.miki("new", str(self.main), str(self.made), "plain", "Notes on feed")
@@ -824,6 +827,13 @@ class Shop(MikiTest):
     def names(self, names: list) -> None:
         (self.judge / "names.json").write_text(json.dumps(names), encoding="utf-8")
 
+    def connect(self, wiki) -> None:
+        """Connect the shop to a wiki as miki add leaves it: the wiki lists the shop, and the shop's block leads to the wiki."""
+        wiki.mkdir(parents=True, exist_ok=True)
+        (wiki / "miki.json").write_text(json.dumps({"projects": {"shop": os.path.relpath(self.shop, wiki)}, "ingested": {}}), encoding="utf-8")
+        back = os.path.relpath(wiki / "wiki" / "index.md", self.shop)
+        (self.shop / "AGENTS.md").write_text(f"<!-- miki:start -->\nThe team wiki is at `{back}`. It names Stripe only as an example.\n<!-- miki:end -->\n", encoding="utf-8")
+
     def index(self, **env: str):
         return self.area.miki("index", str(self.shop), **{"MIKI_JUDGE": str(self.judge), "HOME": str(self.home), **env})
 
@@ -873,7 +883,7 @@ class Judge(Shop):
         wiki = self.area.root / "team-wiki"
         (wiki / "raw" / "barn" / "docs").mkdir(parents=True)
         (wiki / "raw" / "barn" / "docs" / "wiki.md").write_text("# barn\n\n## Uses\n\n- Great GUI — holds its keys\n", encoding="utf-8")
-        (self.home / ".miki").write_text(f"{wiki}\n", encoding="utf-8")
+        self.connect(wiki)
         (self.shop / "keys.sh").write_text("# Reads the token from the Great GUI store.\ngreat-gui secret get shop\n", encoding="utf-8")
         self.say("- Slack — texts the barn alerts\n")
         self.assertEqual(self.index().stdout.splitlines()[0], "docs/wiki.md does not list Great GUI, which the code may use: keys.sh:1")
@@ -883,7 +893,7 @@ class Judge(Shop):
         (wiki / "raw" / "barn" / "docs").mkdir(parents=True)
         (wiki / "raw" / "barn" / "docs" / "wiki.md").write_text(
             "# barn\n\n## Uses\n\n- Great GUI — holds its keys\n- Slack CLI — posts from a script\n", encoding="utf-8")
-        (self.home / ".miki").write_text(f"{wiki}\n", encoding="utf-8")
+        self.connect(wiki)
         (self.shop / "keys.sh").write_text("# Reads the token from the Great GUI store.\n# Posts with the Slack CLI.\n", encoding="utf-8")
         self.say("- Slack — texts the barn alerts\n")  # a thing's line settles its command line too
         home = (self.shop / "docs" / "wiki.md").read_text(encoding="utf-8")
@@ -895,7 +905,7 @@ class Judge(Shop):
     def test_an_everyday_tool_on_the_wikis_list_is_never_asked_about(self):
         wiki = self.area.root / "team-wiki"
         wiki.mkdir()
-        (self.home / ".miki").write_text(f"{wiki}\n", encoding="utf-8")
+        self.connect(wiki)
         self.names(["Heroku", "Slack", "Snowflake", "uv", "Python 3"])
         (self.shop / "Makefile").write_text("install:\n\tuv sync\n\tpython3 load.py\n", encoding="utf-8")
         self.say("- Slack — texts the barn alerts\n")
@@ -939,14 +949,44 @@ class Judge(Shop):
         self.assertEqual(done.stdout.splitlines()[0], "docs/wiki.md does not list Slack, which the code may use: app.py:1, app.py:5")
 
 
+class Contract(Shop):
+    """Where the parts meet: the judge reads the project's own code, and a project writes only to its own wiki."""
+
+    def test_mikis_block_is_not_read_as_the_projects_code(self):
+        self.connect(self.area.root / "team-wiki")
+        (self.shop / "docs" / "wiki.md").write_text("# shop\n\nSells feed.\n\n## Uses\n\n- Snowflake — the orders\n- Slack — alerts\n"
+                                                    "\n## Not used\n\n- Heroku — named in the README as what we moved off\n", encoding="utf-8")  # fmt: skip
+        self.names(["Heroku", "Slack", "Snowflake", "Stripe"])
+        done = self.index()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)  # Stripe is named only in the block
+        with (self.shop / "AGENTS.md").open("a", encoding="utf-8") as agents:
+            agents.write("Pay with Stripe.\n")  # the project's own text, after the block
+        self.assertIn("does not list Stripe", self.index().stdout)
+
+    def test_a_dotted_name_in_code_names_the_thing(self):
+        (self.shop / "load.py").write_text("import stripe.checkout\n", encoding="utf-8")  # the module's first part is the thing
+        self.names(["Stripe"])
+        self.assertIn("does not list Stripe, which the code may use: load.py:1", self.index().stdout)
+
+    def test_a_project_no_wiki_lists_writes_to_no_wiki(self):
+        wiki = self.area.root / "team-wiki"
+        self.connect(wiki)
+        (wiki / "miki.json").write_text('{"projects": {}, "ingested": {}}', encoding="utf-8")  # the block leads there, and the wiki does not list it
+        (self.home / ".miki").write_text(f"{wiki}\n", encoding="utf-8")  # the wiki this machine uses
+        self.names(["Heroku", "Slack", "Snowflake"])
+        self.area.git(self.shop, "init", "-q", "-b", "main")
+        self.area.commit(self.shop, "Start")
+        self.assertIn("does not list Slack", self.index().stdout)
+        self.assertFalse((wiki / "flags.jsonl").exists())
+
+
 class Settle(Shop):
     """`miki settle` has the project's agent settle what the judge flagged, and the wiki's log keeps each flag and its answer."""
 
     def setUp(self) -> None:
         super().setUp()
         self.wiki = self.area.root / "team-wiki"
-        self.wiki.mkdir()
-        (self.home / ".miki").write_text(f"{self.wiki}\n", encoding="utf-8")
+        self.connect(self.wiki)
         self.names(["Heroku", "Slack", "Snowflake", "Stripe"])
         (self.shop / "pay.py").write_text("import stripe\n", encoding="utf-8")
         self.area.git(self.shop, "init", "-q", "-b", "main")
