@@ -12,13 +12,14 @@ record into one wiki. Why it is built as it is: the decisions below.
 
 ## Not used
 
-- Snowflake — named in the tests' sample projects, in a comment on how dotted names are read, and in an idea in docs/notes
-- Streamlit — the streamlit-app template's code: a project made from it uses it, not miki
-- Stripe — named in the tests' sample projects
-- Amazon S3 — named in the tests' sample projects
+- Snowflake — sample code in tests/, a comment in miki on how dotted names are read, and an idea in docs/notes
+- Streamlit — the streamlit-app template's code in templates/: a project made from it uses it, not miki
+- Stripe — sample code in tests/
+- Amazon S3 — sample code in tests/
 - GitHub — where miki's own repo is kept; miki skips `.github/` and never calls GitHub
 - canon — the tests check that no template names it
-- the OpenAI API — named in the tests' sample projects
+- the OpenAI API — sample code in tests/
+- Slack — sample code in tests/
 - Docker — miki reads a project's Dockerfile and compose files as code; it does not run Docker
 - ds-next — an example of another repo in settle.md and in a docstring, and a history note in DESIGN.md
 
@@ -48,6 +49,7 @@ Every file in `docs/`, written by `miki index`. Do not edit this list.
 - [9. The scaffolds ship with miki, stripped](adr/009-scaffolds-ship-stripped.md) — accepted
 - [10. Prove the whole design thin, before deepening a part](adr/010-prove-the-whole-design-thin-first.md) — accepted
 - [11. A project's wiki is the one its block leads to](adr/011-a-projects-wiki-is-the-one-its-block-leads-to.md) — accepted
+- [12. Every write fails safe](adr/012-every-write-fails-safe.md) — accepted
 
 ### notes
 

@@ -1,6 +1,7 @@
 """Fast tests: miki with a stand-in agent, on two tiny projects. No model is called. Run: make test"""
 
 import json
+import re
 import os
 import subprocess
 import sys
@@ -799,9 +800,6 @@ class Decisions(MikiTest):
         self.assertNotIn("conda, which", found)  # alpha does not use it
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class Shop(MikiTest):
     """A small project with a judge to read it, for the tests of the judge and of settling."""
@@ -914,12 +912,18 @@ class Judge(Shop):
         (self.shop / "Makefile").write_text("install:\n\tuv sync\n\tpython3 load.py\n", encoding="utf-8")
         self.say("- Slack — texts the barn alerts\n")
         home = (self.shop / "docs" / "wiki.md").read_text(encoding="utf-8")
+        self.assertEqual(self.index().returncode, 0)  # a wiki with no tools.md of its own: the kit's list holds
+        (wiki / "tools.md").write_text("# Everyday tools\n\n## Tools\n\n- git\n", encoding="utf-8")  # the team's list, without them
         self.assertEqual(sorted(line.split(",")[0] for line in self.index().stdout.splitlines()[:-1]),
                          ["docs/wiki.md does not list Python 3", "docs/wiki.md does not list uv"])
         (self.shop / "docs" / "wiki.md").write_text(home, encoding="utf-8")
         (wiki / "tools.md").write_text("# Everyday tools\n\n## Tools\n\n- uv\n- Python — also Python 3\n", encoding="utf-8")
         done = self.index()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        adr = wiki / "raw" / "team" / "docs" / "adr"  # a thing the team rules out is never everyday
+        adr.mkdir(parents=True)
+        (adr / "001-one-installer.md").write_text("# 1. One installer\n\n## Status\n\naccepted\n\nNot: uv\n", encoding="utf-8")
+        self.assertIn("docs/wiki.md does not list uv", self.index().stdout)
 
     def test_a_file_git_ignores_is_not_read(self):
         self.area.git(self.shop, "init", "-q", "-b", "main")
@@ -968,9 +972,9 @@ class Contract(Shop):
         self.assertIn("does not list Stripe", self.index().stdout)
 
     def test_a_dotted_name_in_code_names_the_thing(self):
-        (self.shop / "load.py").write_text("import stripe.checkout\n", encoding="utf-8")  # the module's first part is the thing
-        self.names(["Stripe"])
-        self.assertIn("does not list Stripe, which the code may use: load.py:1", self.index().stdout)
+        (self.shop / "load.py").write_text("import pagerduty.events\n", encoding="utf-8")  # the module's first part is the thing
+        self.names(["PagerDuty"])  # not on evidence.md: the judge reads it
+        self.assertIn("does not list PagerDuty, which the code may use: load.py:1", self.index().stdout)
 
     def test_a_line_on_the_evidence_list_is_asked_about_with_no_judge(self):
         (self.shop / "load.py").write_text('import snowflake.connector\nimport redisearch\nboto3.client("s3")\n', encoding="utf-8")
@@ -989,7 +993,7 @@ class Contract(Shop):
                          ["docs/wiki.md lists Twilio under `## Uses`, and no decision in docs/adr/ names it: write the one that chose it"])
         old = self.shop / "docs" / "adr" / "002-texts-by-twilio.md"
         old.write_text("# 2. Texts by Twilio\n\n## Status\n\nsuperseded\n", encoding="utf-8")
-        self.assertIn("every decision that names it is superseded or rejected", self.index().stdout)
+        self.assertIn("no decision that names it is proposed or accepted", self.index().stdout)
         (self.shop / "docs" / "adr" / "003-texts-by-twilio-again.md").write_text("# 3. Twilio again\n\n## Status\n\naccepted\n", encoding="utf-8")
         self.assertEqual(self.index().returncode, 0)
 
@@ -1078,7 +1082,7 @@ class Settle(Shop):
         before = self.area.head(self.shop)
         done = self.settle(FAKE_STRAY="1")
         self.assertEqual(done.returncode, 1)
-        self.assertIn("The agent also changed stray.txt, which it was not asked to. Nothing was committed.", done.stdout)
+        self.assertIn("The agent also changed stray.txt, which it may not. Nothing was committed.", done.stdout)
         self.assertEqual(self.area.head(self.shop), before)
 
     def test_an_ingest_commits_the_log_in_the_wiki(self):
@@ -1089,3 +1093,124 @@ class Settle(Shop):
         self.assertIn("flags.jsonl", self.area.git(self.main, "ls-files").split())
         self.assertEqual(self.area.git(self.main, "status", "--porcelain", "--", "flags.jsonl"), "")
 
+
+class FailSafe(Shop):
+    """What miki writes is safe when a step goes wrong: an agent that writes where it may not, git that refuses,
+    a change not yet committed, a name that clashes. Each case here is one a review found open."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.area.git(self.shop, "init", "-q", "-b", "main")
+        self.area.commit(self.shop, "Start")
+
+    def test_a_project_called_docs_or_a_second_one_of_a_name_or_no_repo_is_refused(self):
+        self.area.start()
+        for folder in ("docs", "other/alpha"):
+            repo = self.area.root / folder
+            repo.mkdir(parents=True)
+            self.area.git(repo, "init", "-q")
+            done = self.area.miki("add", str(self.main), str(repo))
+            self.assertNotEqual(done.returncode, 0)
+            self.assertNotIn(f'"{repo.name}": "{os.path.relpath(repo, self.main)}"', (self.main / "miki.json").read_text(encoding="utf-8"))
+        bare = self.area.root / "bare"
+        bare.mkdir()
+        self.assertIn("is not the top of a git repo", self.area.miki("add", str(self.main), str(bare)).stderr)
+
+    def test_an_ingest_agent_that_changes_a_source_has_nothing_committed(self):
+        self.area.start()
+        before = self.area.head(self.main)
+        done = self.area.miki("ingest", str(self.main), FAKE_EDIT_RAW="1")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("which it may not. Nothing was committed.", done.stdout)
+        self.assertEqual(self.area.head(self.main), before)
+        self.assertNotIn("Edited by the agent", "".join(p.read_text(encoding="utf-8") for p in (self.main / "raw").rglob("*.md")))
+
+    def test_a_commit_git_refuses_stops_miki(self):
+        self.connect(self.area.root / "team-wiki")
+        hook = self.shop / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\necho no commits today >&2\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        done = self.area.miki("settle", str(self.shop), MIKI_JUDGE=str(self.judge), HOME=str(self.home))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("git refused to commit", done.stderr)
+        self.assertNotIn("committed: Settle", done.stdout)
+
+    def test_a_settle_agent_that_rewrites_a_file_already_changed_has_nothing_committed(self):
+        self.connect(self.area.root / "team-wiki")
+        (self.shop / "app.py").write_text("import slack\n# being edited\n", encoding="utf-8")  # a change of the person's own
+        before = self.area.head(self.shop)
+        done = self.area.miki("settle", str(self.shop), MIKI_JUDGE=str(self.judge), HOME=str(self.home), FAKE_STRAY="app.py")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("The agent also changed app.py, which it may not.", done.stdout)
+        self.assertEqual(self.area.head(self.shop), before)
+
+    def test_a_line_not_yet_committed_is_never_kept_in_the_log(self):
+        wiki = self.area.root / "team-wiki"
+        self.connect(wiki)
+        (self.shop / "app.py").write_text("import slack\nKEY = 'not committed'\nslack.WebClient()\n", encoding="utf-8")
+        self.index()
+        flags = [json.loads(line) for line in (wiki / "flags.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([line.get("text") for one in flags for line in one["lines"] if line["file"] == "app.py"], [None, None])
+
+    def test_certain_use_under_not_used_is_flagged(self):
+        (self.shop / "post.py").write_text("import slack_sdk\n", encoding="utf-8")
+        self.say("- GitLab — runs the tests\n\n## Not used\n\n- Slack — only named\n")
+        self.assertIn("docs/wiki.md has Slack under `## Not used`, and the code uses it for certain: post.py:1", self.index().stdout)
+        home = self.shop / "docs" / "wiki.md"
+        home.write_text(home.read_text(encoding="utf-8").replace("- Slack — only named", "- Slack — sample code in post.py, for the docs"), encoding="utf-8")
+        self.assertNotIn("Slack under", self.index().stdout)  # the reason says where the line is
+
+    def test_a_comment_is_not_evidence(self):
+        (self.shop / "post.py").write_text("# import stripe, one day\n", encoding="utf-8")
+        self.assertNotIn("Stripe", self.index(MIKI_JUDGE="").stdout)
+
+    def test_a_decision_git_ignores_or_with_no_status_does_not_count(self):
+        self.say("- Twilio — texts\n")
+        adr = self.shop / "docs" / "adr"
+        (adr / "002-texts.md").write_text("# 2. Texts\n\n## Status\n\ndecided\n\nTwilio sends them.\n", encoding="utf-8")
+        self.assertIn("lists Twilio under `## Uses`, and no decision that names it is proposed or accepted", self.index().stdout)
+        (adr / "002-texts.md").unlink()
+        (self.shop / ".gitignore").write_text("docs/adr/003-private.md\n", encoding="utf-8")
+        (adr / "003-private.md").write_text("# 3. Private\n\n## Status\n\naccepted\n\nTwilio sends them.\n", encoding="utf-8")
+        self.assertIn("lists Twilio under `## Uses`, and no decision in docs/adr/ names it", self.index().stdout)
+
+    def test_a_judge_that_answers_out_of_range_is_not_believed(self):
+        done = self.index(FAKE_JUDGE_BAD="1")
+        self.assertIn("did not run", done.stderr)
+        self.assertIn("not a number from 0 to 1", done.stderr)
+
+    def test_the_list_of_pages_shows_what_is_committed(self):
+        self.area.start()
+        alpha_adr = self.alpha / "docs" / "adr" / "0001-read-orders-through-a-view.md"
+        text = alpha_adr.read_text(encoding="utf-8")
+        alpha_adr.write_text(text.replace("# ", "# Not committed: ", 1), encoding="utf-8")
+        self.area.miki("sync", str(self.main))
+        committed_home = self.area.git(self.alpha, "show", "HEAD:docs/wiki.md")
+        self.assertNotIn("Not committed:", committed_home)
+
+    def test_describing_a_project_leaves_a_draft_decision_alone(self):
+        draft = self.alpha / "docs" / "adr" / "0002-a-draft.md"
+        draft.write_text("# 2. A draft\n\n## Status\n\nproposed\n", encoding="utf-8")  # the person's, not yet committed
+        self.area.start()
+        self.assertIn("?? docs/adr/0002-a-draft.md", self.area.git(self.alpha, "status", "--porcelain"))
+
+    def test_a_python_project_name_must_be_a_package_name(self):
+        self.area.start()
+        done = self.area.miki("new", str(self.main), str(self.area.root / "2026-feed"), "python-cli", "")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("cannot be a Python package name", done.stdout)
+
+    def test_check_fails_when_it_finds_something_and_a_number_is_a_whole_word(self):
+        self.area.start()
+        self.ingest()
+        page = self.main / "wiki" / "alpha.md"
+        source = next(p for p in sorted((self.main / "raw" / "alpha").rglob("*.md")) if re.search(r"\b[A-Z]-\d+\b", p.read_text(encoding="utf-8")))
+        word = re.search(r"\b([A-Z]-\d+)\b", source.read_text(encoding="utf-8")).group(1)
+        page.write_text(page.read_text(encoding="utf-8") + f"\n- `{word}0` is the id. ({source.relative_to(self.main).as_posix()})\n", encoding="utf-8")
+        done = self.area.miki("check", str(self.main))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn(f"`{word}0`", done.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -49,7 +49,7 @@ class Area:
             assert self.miki("add", str(self.main), str(project)).returncode == 0
 
     def projects(self) -> list:
-        return sorted(p for p in self.root.iterdir() if p.is_dir() and p != self.main)
+        return sorted(p for p in self.root.iterdir() if p.is_dir() and p != self.main and (p / ".git").exists())
 
     def calls(self) -> list:
         return self.calls_file.read_text(encoding="utf-8").splitlines() if self.calls_file.is_file() else []

@@ -8,7 +8,8 @@ pages fresh, so a changed or removed fact is handled.
     MIKI_TEST_CALLS=FILE   add the request to FILE, one line per call
     FAKE_MISTAKE=1         on an ingest, also state an id no source has, for the check to catch
     FAKE_NO_DOCS_LINK=1    on an ingest, leave the links to each project's docs and to the status page out of the index
-    FAKE_STRAY=1           on a settle, also write a file it was not asked to
+    FAKE_STRAY=1|FILE      on a settle, also write a file it was not asked to: stray.txt, or FILE
+    FAKE_EDIT_RAW=1        on an ingest, also change a copy in raw/, the sources its pages are checked against
     FAKE_NO_DECISION=1     on a settle, write no decision
 
 Asked to settle, in a project: it puts the first thing the judge flagged under `## Uses`, each other one
@@ -48,14 +49,18 @@ if request.startswith("Settle."):
         (adr / f"{number:03d}-what-the-stand-in-chose.md").write_text(
             f"# {number}. What the stand-in chose\n\n## Status\n\naccepted\n\n## Decision\n\n"
             + "".join(f"- {name}\n" for name in chose), encoding="utf-8")
-    if os.environ.get("FAKE_STRAY"):
-        Path("stray.txt").write_text("not asked for\n", encoding="utf-8")
+    if os.environ.get("FAKE_STRAY"):  # 1, or the file to write
+        Path("stray.txt" if os.environ["FAKE_STRAY"] == "1" else os.environ["FAKE_STRAY"]).write_text("not asked for\n", encoding="utf-8")
     with open(os.environ["MIKI_TEST_CALLS"], "a", encoding="utf-8") as calls:
         calls.write("Settle. " + ", ".join(names + [f"decide {name}" for name in chose[:len(gaps)]]) + "\n")
     sys.exit(0)
 if os.environ.get("MIKI_TEST_CALLS"):
     with open(os.environ["MIKI_TEST_CALLS"], "a", encoding="utf-8") as calls:
         calls.write(request + "\n")
+
+if os.environ.get("FAKE_EDIT_RAW") and request.startswith("Ingest."):
+    source = sorted(Path("raw").glob("*/docs/wiki.md"))[0]
+    source.write_text(source.read_text(encoding="utf-8") + "\nEdited by the agent.\n", encoding="utf-8")
 
 wiki = Path("wiki")
 for page in wiki.glob("*.md"):

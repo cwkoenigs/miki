@@ -15,7 +15,8 @@ write the answer on `docs/wiki.md`:
 - **It is part of something already listed**, such as a command that belongs to a listed service. Name it
   on that thing's line under `## Uses`. Do not put it under `## Not used`: it is used.
 - **It is only named, or it is another thing with the same word.** Add a line under `## Not used`:
-  `- Name — why it is named, and where`. Start the heading below `## Uses` when the page has none.
+  `- Name — why it is named, and where`. Where is the file or its folder, such as `tests/`: a line evidence.md
+  lists is settled under `## Not used` only when the reason names where it is. Start the heading below `## Uses` when the page has none.
 - **It is used, but is not a platform, a service or a repo**, such as a library in one test. Put it under
   `## Not used` and say exactly that in the reason.
 - **It is an everyday tool that nearly every repo names**, such as git, the language or its package
@@ -29,5 +30,6 @@ that is known. When the code shows the project no longer uses it, take it off `#
 
 Write each name as the flag gives it, so the check finds it. Both lists are what the judge learns from
 next, so write what is true, never a line only to quiet the check. Keep the `## Pages` list as it is.
-Change no file but `docs/wiki.md`, `docs/status.md` and the decisions in `docs/adr/`, and do not commit: miki
-commits what you wrote.
+Add one line to `docs/log.md` for each thing you put on `## Uses` or take off it, and for each decision you
+write. Change no file but `docs/wiki.md`, `docs/status.md`, `docs/log.md` and the decisions in `docs/adr/`,
+and do not commit: miki commits what you wrote. A change to any other file means nothing is committed.

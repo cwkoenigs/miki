@@ -38,17 +38,17 @@ run again: when nothing changed, it changes nothing and starts no agent.
 
 from __future__ import annotations
 
+import fnmatch
 import functools
 import hashlib
-import io
 import json
+import keyword
 import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
-import tarfile
 import time
 from pathlib import Path
 
@@ -110,13 +110,41 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def commit(repo: Path, message: str, *paths: str) -> None:
-    """Commit these paths and nothing else: what a person has staged in the repo stays staged."""
-    git(repo, "add", "--", *paths)
+    """Commit these paths and nothing else: what a person has staged in the repo stays staged. When git
+    refuses, as a hook or a lock can, miki stops and says so: nothing after it runs on a commit that is not there."""
+    paths = tuple(path for path in paths if (repo / path).exists() or git(repo, "ls-files", "--", path).stdout.strip())
+    if not paths:
+        return
+    done = git(repo, "add", "--", *paths)
+    if done.returncode:
+        sys.exit(f"{repo.name}: git would not add {', '.join(paths)}, so \"{message}\" was not committed: {done.stderr.strip()}")
     if git(repo, "diff", "--cached", "--quiet", "--", *paths).returncode:
         who = [] if git(repo, "config", "user.email").stdout.strip() else [
             "-c", "user.name=miki", "-c", "user.email=miki@example.invalid"]  # fmt: skip
-        git(repo, *who, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message, "--", *paths)
+        done = git(repo, *who, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message, "--", *paths)
+        if done.returncode:
+            sys.exit(f"{repo.name}: git refused to commit \"{message}\", so it is written and not committed: "
+                     f"{(done.stderr or done.stdout).strip()}")
         print(f"{repo.name}: committed: {message}")
+
+
+def files_of(repo: Path) -> dict[str, str]:
+    """Every file of a repo that git does not ignore, with a hash of what it holds: what an agent's run is
+    measured against, so a change it made to a file that already had changes still shows."""
+    found = {}
+    for rel in git(repo, "ls-files", "-z", "-c", "-o", "--exclude-standard").stdout.split("\0"):
+        path = repo / rel
+        if rel and path.is_symlink():
+            found[rel] = "link " + os.readlink(path)
+        elif rel and path.is_file():
+            found[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return found
+
+
+def dirty(repo: Path) -> set[str]:
+    """The files of a repo with changes not yet committed, staged or not, new ones too."""
+    entries = git(repo, "status", "--porcelain", "-z", "-uall").stdout.split("\0")
+    return {entry[3:] for entry in entries if len(entry) > 3}
 
 
 def put(path: Path, text: str) -> bool:
@@ -190,6 +218,8 @@ def misplaced(project: Path) -> list[str]:
         if not path.is_file() or path.suffix not in PROSE or any(part.startswith(".") for part in parts) or len(parts) < 2:
             continue
         rel = path.relative_to(project).as_posix()
+        if ignored(project, rel):
+            continue
         if parts[0].lower() in OLD_HOMES:
             found.append(f"{rel} is a decision outside docs/adr/")
         elif parts[0] == "adr" and (number := re.match(r"\d+", path.name)) and int(number.group()) \
@@ -197,19 +227,24 @@ def misplaced(project: Path) -> list[str]:
             found.append(f"{rel} has no status miki can read: `## Status`, then proposed, accepted, superseded or rejected")
     found += [f"{name} holds decisions outside docs/adr/" for name in ("DECISIONS.md", "docs/DECISIONS.md") if (project / name).is_file()]
     found += [f"{page} is missing: miki add starts it" for page in ("docs/log.md", STATUS) if not (project / page).is_file()]
+    home = project / POINTER
+    if home.is_file() and not re.search(r"(?m)^## Uses\s*$", home.read_text(encoding="utf-8")):
+        found.append(f"{POINTER} has no `## Uses`: say what the project uses, or write the heading with nothing under it")
     return found
 
 
 def undecided(project: Path) -> list[str]:
     """Each thing under `## Uses` that no decision chose: no file of the project's docs/adr/ that is proposed or
-    accepted names it. A thing whose only decisions are superseded or rejected is printed too. Plain code: the
-    agent writes the decision, and this checks that it is there."""
+    accepted names it. A thing whose decisions are all superseded, rejected or of a status miki cannot read is
+    printed too. A decision git ignores counts for nothing: it never reaches the wiki. Plain code: the agent
+    writes the decision, and this checks that it is there."""
     home = project / POINTER
     if not home.is_file():
         return []
     decisions = []
     for path in sorted((project / "docs" / "adr").glob("*.md")):
-        if (number := re.match(r"\d+", path.name)) and int(number.group()):
+        rel = path.relative_to(project).as_posix()
+        if (number := re.match(r"\d+", path.name)) and int(number.group()) and not ignored(project, rel):
             text = path.read_text(encoding="utf-8", errors="replace")
             decisions.append((status_of(text.splitlines()), f" {loose(' '.join(TOKEN.findall(text.lower())))} "))
     found = []
@@ -217,9 +252,14 @@ def undecided(project: Path) -> list[str]:
         named = {status for status, text in decisions if any(f" {s} " in text for s in {loose(s) for s in spellings(name, {})})}
         if not named:
             found.append(f"{POINTER} lists {name} under `## Uses`, and no decision in docs/adr/ names it: write the one that chose it")
-        elif not named - {"superseded", "rejected"}:
-            found.append(f"{POINTER} lists {name} under `## Uses`, and every decision that names it is superseded or rejected")
+        elif not named & {"proposed", "accepted"}:
+            found.append(f"{POINTER} lists {name} under `## Uses`, and no decision that names it is proposed or accepted")
     return found
+
+
+def ignored(project: Path, rel: str) -> bool:
+    """Whether git ignores a file of a project: such a file never reaches the wiki, so it counts for nothing."""
+    return git(project, "check-ignore", "-q", "--", rel).returncode == 0
 
 
 def new(main: Path, project: Path, kind: str, purpose: str) -> int:
@@ -235,6 +275,9 @@ def new(main: Path, project: Path, kind: str, purpose: str) -> int:
         print(f"{project} is there already. miki new makes a new repo; miki add connects one that exists.")
         return 2
     name, package = project.name, re.sub(r"\W", "_", project.name).lower()
+    if kind != PLAIN and (not package.isidentifier() or keyword.iskeyword(package)):
+        print(f"{name} cannot be a Python package name: start it with a letter, as in feed-{name}.")
+        return 2
     said = {"{{name}}": name, "{{package}}": package, "{{purpose}}": purpose, "{{purpose_json}}": json.dumps(purpose),
             "{{date}}": time.strftime("%Y-%m-%d")}
     template = main / "templates" / kind
@@ -265,11 +308,20 @@ def new(main: Path, project: Path, kind: str, purpose: str) -> int:
     git(project, "init", "-q", "-b", "main")
     commit(project, f"Start {name}" + (f" from the {kind} template" if kind != PLAIN else ""), ".")
     add(main, project)
-    return 0
+    found = [*misplaced(project), *undecided(project)]  # a scaffold's project passes its own check at once
+    print("\n".join(found), end="\n" if found else "")
+    return 1 if found else 0
 
 
 def add(main: Path, project: Path, by_pull_request: bool = False) -> None:
     data = config(main)
+    there = data["projects"].get(project.name)
+    if git(project, "rev-parse", "--show-toplevel").stdout.strip() != str(project.resolve()):
+        sys.exit(f"{project} is not the top of a git repo. Run git init there first: miki reads only what a project has committed.")
+    if project.name == "docs":  # raw/docs/ holds the documents that belong to no project
+        sys.exit("A project cannot be called docs: the wiki keeps its own documents in raw/docs/. Rename the folder.")
+    if there and (main / there).resolve() != project.resolve():
+        sys.exit(f"The wiki already has a project called {project.name}, at {there}. Rename one of the folders.")
     data["projects"][project.name] = os.path.relpath(project, main)
     if by_pull_request and project.name not in data.get(BY_PR, []):
         data[BY_PR] = sorted([*data.get(BY_PR, []), project.name])
@@ -310,19 +362,23 @@ def add(main: Path, project: Path, by_pull_request: bool = False) -> None:
     describe(project)
 
 
-def index(project: Path, only: set[str] | None = None) -> list[str]:
+def index(project: Path, only: set[str] | None = None, heads: dict[str, bytes] | None = None) -> list[str]:
     """Make a project's docs/ a wiki: write the list of pages on its home page, docs/wiki.md, with
     every file in docs/ as a link under its folder, and a decision with its status. What the project's
     agent wrote on the page is kept, but for one thing: a link there whose words name an id, a number,
     a date or a name in code font that its page does not state gets the page's title, so the home page
     cannot keep a fact its page dropped. With `only`, list just those files, by their path in the project.
-    Returns each link in docs/ that leads nowhere."""
+    With `heads`, the files as the last commit holds them: their titles and statuses are read from there,
+    so a list that is committed never shows what is not. Returns each link in docs/ that leads nowhere."""
     docs, home = project / "docs", project / POINTER
-    files = sorted((p for p in docs.rglob("*") if p.is_file() and p != home
-                    and (only is None or p.relative_to(project).as_posix() in only)
+    if heads is not None:
+        only = {rel for rel in heads if rel.startswith("docs/")}
+    files = sorted((p for p in ((project / rel for rel in only) if only is not None else docs.rglob("*"))
+                    if p != home and p.relative_to(project).parts[0] == "docs" and (heads is not None or p.is_file())
                     and not any(part.startswith(".") for part in p.relative_to(docs).parts)),
                    key=lambda p: (p.relative_to(project).as_posix().lower() != STATUS, p))  # what is open comes first
-    texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in files if p.suffix in PROSE}
+    texts = {p: (heads[p.relative_to(project).as_posix()].decode("utf-8", errors="replace") if heads is not None
+                 else p.read_text(encoding="utf-8", errors="replace")) for p in files if p.suffix in PROSE}  # fmt: skip
     groups: dict[str, list[str]] = {}
     titles: dict[str, str] = {}
     for path in files:
@@ -369,8 +425,11 @@ def index(project: Path, only: set[str] | None = None) -> list[str]:
 def shared(project: Path) -> str:
     """The branch a project is on, when its remote has that branch too: a commit there is not miki's to make
     in a project that takes changes by pull request."""
-    has = git(project, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
-    return "" if has.returncode else git(project, "branch", "--show-current").stdout.strip()
+    branch = git(project, "branch", "--show-current").stdout.strip()
+    if not git(project, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}").returncode:
+        return branch
+    there = branch and git(project, "for-each-ref", "--format=%(refname)", f"refs/remotes/*/{branch}").stdout.strip()
+    return branch if there else ""
 
 
 def keep_home(project: Path, by_pull_request: bool = False) -> None:
@@ -381,7 +440,7 @@ def keep_home(project: Path, by_pull_request: bool = False) -> None:
     if not (project / "docs").is_dir() or git(project, "rev-parse", "--verify", "--quiet", "HEAD").returncode:
         return
     waiting = git(project, "status", "--porcelain", "--", POINTER).stdout.strip()
-    index(project, set(git(project, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", "docs").stdout.split("\0")))
+    index(project, heads=committed(project))
     if by_pull_request and shared(project):
         if git(project, "status", "--porcelain", "--", POINTER).stdout.strip():
             print(f"{project.name}: {POINTER} has a new list of pages. It is written and not committed: "
@@ -399,10 +458,19 @@ def describe(project: Path) -> None:
     if (not home.is_file() or re.search(r"(?m)^## Uses\s*$", home.read_text(encoding="utf-8"))
             or git(project, "status", "--porcelain", "--", POINTER).stdout.strip()):  # fmt: skip
         return
-    if agent(project, DESCRIBE, POINTER):
-        commit(project, "Say what the project is and uses", POINTER, "docs/adr")
+    waiting = dirty(project)
+    changed = agent(project, DESCRIBE, POINTER, RECORD)
+    if changed is None:
+        return
+    gaps = undecided(project)
     if not re.search(r"(?m)^## Uses\s*$", home.read_text(encoding="utf-8")):
-        print(f"{project.name}: {POINTER} does not say what the project uses yet. Run miki add again to ask its agent.")
+        print(f"{project.name}: {POINTER} does not say what the project uses yet, so nothing was committed. Run miki add again to ask its agent.")
+    elif gaps:
+        print("\n".join(gaps) + f"\n{project.name}: what the agent wrote is not committed: run miki settle to have each decision written.")
+    elif waiting & set(changed):
+        print(f"{project.name}: the agent changed {', '.join(sorted(waiting & set(changed)))}, which had changes of its own, so nothing was committed.")
+    else:
+        commit(project, "Say what the project is and uses", *changed)
 
 
 def digest(main: Path) -> dict[str, str]:
@@ -411,21 +479,23 @@ def digest(main: Path) -> dict[str, str]:
             for path in sorted((main / "raw").rglob("*")) if path.is_file() and path.name != ".keep"}  # fmt: skip
 
 
-@functools.cache
 def committed(repo: Path) -> dict[str, bytes]:
     """What a project has written down in its last commit: its docs/, and its prose anywhere else,
     except the instructions for its agent."""
-    listed = git(repo, "ls-tree", "-r", "-z", "--name-only", "HEAD").stdout.split("\0")
-    wanted = [f for f in listed if (f.startswith("docs/") or f.endswith(PROSE)) and f.rsplit("/", 1)[-1] not in AGENT_FILES
+    entries = [entry.split("\t", 1) for entry in git(repo, "ls-tree", "-r", "-z", "HEAD").stdout.split("\0") if "\t" in entry]
+    wanted = [(meta.split()[2], f) for meta, f in entries if meta.split()[0] in ("100644", "100755")  # files, not links
+              and (f.startswith("docs/") or f.endswith(PROSE)) and f.rsplit("/", 1)[-1] not in AGENT_FILES
               and not any(part.startswith(".") for part in f.split("/"))]  # .agents/, .github/: tools, not knowledge
-    found = {}
+    found: dict[str, bytes] = {}
     if wanted:
-        archive = subprocess.run(["git", "--literal-pathspecs", "-C", str(repo), "archive", "HEAD", "--", *wanted],
-                                 capture_output=True).stdout  # fmt: skip
-        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            for member in tar:
-                if member.isfile():
-                    found[member.name] = tar.extractfile(member).read()
+        out = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], input="".join(f"{sha}\n" for sha, _ in wanted).encode(),
+                             capture_output=True).stdout  # fmt: skip
+        at = 0
+        for _, f in wanted:
+            header_end = out.index(b"\n", at)
+            size = int(out[at:header_end].split()[2])
+            found[f] = out[header_end + 1 : header_end + 1 + size]
+            at = header_end + 1 + size + 1
     return found
 
 
@@ -435,6 +505,9 @@ def sync(main: Path) -> list[str]:
     data = config(main)
     for name, path in data["projects"].items():
         if git((main / path).resolve(), "rev-parse", "--verify", "--quiet", "HEAD").returncode:
+            continue
+        if wiki_of((main / path).resolve()) not in (None, main.resolve()):
+            print(f"{name}: its AGENTS.md leads to another wiki now, so nothing was read or written there. Take it out of miki.json.")
             continue
         if git((main / path).resolve(), "cat-file", "-e", f"HEAD:{POINTER}").returncode:  # connected on another branch
             branch = git((main / path).resolve(), "branch", "--show-current").stdout.strip() or "the commit it is on"
@@ -563,6 +636,34 @@ def blocks(page: str) -> list[str]:
     return [block for block in found if block.strip()]
 
 
+def states(word: str, source: str) -> bool:
+    """Whether a source states a word as a whole word, F-1 not by F-10, with any <placeholder> in the word
+    matched by one there."""
+    parts = " ".join(word.split()).split(GAP)
+    edge = ("(?<![\\w-])" if re.match(r"\w", parts[0]) else "", "(?![\\w])" if re.search(r"\w$", parts[-1]) else "")
+    return bool(re.search(edge[0] + r"<[^<>]*>".join(map(re.escape, parts)) + edge[1], source))
+
+
+def pages_text(main: Path) -> str:
+    """Every page the wiki's agent writes, as one text: what the wiki states."""
+    return " ".join("\n".join(p.read_text(encoding="utf-8") for p in sorted((main / "wiki").rglob("*.md"))
+                              if p.relative_to(main).as_posix() not in (DECISIONS, OPEN)).split())  # fmt: skip
+
+
+def lost(main: Path, before: str, read: set[str]) -> list[str]:
+    """What the wiki stated before the agent ran, from a source it was not asked to read, and does not now:
+    a page it changed dropped a fact. Each is for the repair."""
+    after, found = pages_text(main), []
+    for path in sorted((main / "raw").rglob("*")):
+        rel = path.relative_to(main).as_posix()
+        if path.is_file() and rel not in read and not IS_STATUS.match(rel):
+            body = path.read_text(encoding="utf-8", errors="replace")
+            gone = sorted(w for w in specifics(body) if states(w, before) and not states(w, after))
+            if gone:
+                found.append(f"{rel} states {', '.join(f'`{w}`' for w in gone[:8])}, which the wiki stated before this ingest and does not now")
+    return found
+
+
 def check(main: Path, data: dict) -> list[str]:
     """Compare the wiki with its sources, both ways. Returns what does not match. Changes nothing."""
     def text(body: bytes) -> str:
@@ -578,11 +679,7 @@ def check(main: Path, data: dict) -> list[str]:
     def plain(text: str) -> str:
         return " ".join(text.split())  # a line break in a source is a space
 
-    def stated(word: str, source: str) -> bool:
-        """Whether a source states a word, with any <placeholder> in the word matched by one there."""
-        parts = " ".join(word.split()).split(GAP)
-        return parts[0] in source if len(parts) == 1 else bool(re.search(r"<[^<>]*>".join(map(re.escape, parts)), source))
-
+    stated = states
     def sources(cited: str) -> list[str]:
         """The files a citation names: the file, the files in a folder, or a name cut at a space."""
         return [f for f in raw if f == cited or f.startswith(cited.rstrip("/") + "/") or f.startswith(cited + " ")]
@@ -783,17 +880,19 @@ def evident(project: Path, files: set[str], wiki: Path | None) -> dict[str, list
     """What one line of code shows a project uses, with no judgment: each line of its code and configuration,
     not of its docs or other prose, that holds an item of the evidence list, the wiki's or else the kit's."""
     source = wiki / EVIDENCE if wiki and (wiki / EVIDENCE).is_file() else KIT / EVIDENCE
-    items = [(name, re.compile(("(?<!\\w)" if item[0].isalnum() or item[0] == "_" else "") + re.escape(item)
+    items = [(name, re.compile(("(?<!\\w)" if item[0].isalnum() or item[0] == "_" else "") + re.escape(item.replace("'", '"'))
                                + ("(?![\\w])" if item[-1].isalnum() or item[-1] == "_" else "")))
              for name, rest in listed(source.read_text(encoding="utf-8"), "Evidence") for item in re.findall(r"`([^`\n]+)`", rest)]  # fmt: skip
     found: dict[str, list[dict]] = {}
     for rel in sorted(files):
         path, parts = project / rel, rel.split("/")
-        if parts[0] == "docs" or rel.endswith(PROSE) or parts[-1].lower() in LOCKS or NOT_CODE & set(parts[:-1]) \
-                or not path.is_file() or path.stat().st_size > 300_000:
+        if parts[0] == "docs" or rel.endswith((*PROSE, ".txt")) or parts[-1].lower() in LOCKS or NOT_CODE & set(parts[:-1]) \
+                or path.is_symlink() or not path.is_file() or path.stat().st_size > 300_000:
             continue
         for at, line in enumerate(path.read_text(encoding="utf-8", errors="ignore").splitlines()):
             line = line.replace("'", '"')
+            if re.match(r"\s*(#|//|--|/?\*|;)", line):  # a comment says what the code does not
+                continue
             for name in {name for name, item in items if item.search(line)}:
                 found.setdefault(name, []).append({"file": rel, "line": at + 1, "kind": kind(rel), "text": f"{rel}: {line.strip()[:400]}"})
     return found
@@ -838,8 +937,10 @@ def scores(bundle: Path, settings: dict, asked: dict[str, list[str]]) -> dict[st
     if done.returncode or not done.stdout.strip():
         raise ValueError(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "it printed nothing")
     got = json.loads(done.stdout.strip().splitlines()[-1])["scores"]
-    if any(len(got.get(name, [])) != len(lines) for name, lines in asked.items()):
+    if not isinstance(got, dict) or any(not isinstance(got.get(name), list) or len(got[name]) != len(lines) for name, lines in asked.items()):
         raise ValueError("it did not answer for every line")
+    if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 1 for name in asked for x in got[name]):
+        raise ValueError("it gave a score that is not a number from 0 to 1")
     return got
 
 
@@ -883,7 +984,10 @@ def of_others(project: Path) -> list[str]:
         if other is None or not line[len(name):].startswith("("):
             continue  # not a project in the wiki, or no brackets right after its name
         for thing in re.findall(r"`([^`\n]+)`", line[len(name) + 1:].split(")")[0]):
-            if git(others[other], "grep", "-q", "-F", "-e", thing, "HEAD").returncode == 1:  # 1: looked, and it is not there
+            hits = git(others[other], "grep", "-l", "-F", "-e", thing, "HEAD").stdout.split()
+            agents = git(others[other], "show", "HEAD:AGENTS.md").stdout
+            outside = agents[: agents.index(START)] + agents[agents.index(END) :] if START in agents and END in agents else agents
+            if not [hit for hit in hits if hit != "HEAD:AGENTS.md"] and thing not in outside:  # miki's block names examples
                 found.append(f"{POINTER} uses `{thing}` of {other}, which is not in {other}'s committed files")
     return found
 
@@ -900,6 +1004,13 @@ def wiki_of(project: Path) -> Path | None:
     if wiki is None or not (wiki / "miki.json").is_file():
         return None
     return wiki if project.resolve() in {(wiki / path).resolve() for path in config(wiki)["projects"].values()} else None
+
+
+def ruled_out(wiki: Path) -> list[str]:
+    """What the team's standing decisions rule out, by their `Not:` lines: no project may use it."""
+    adrs = decisions({p.relative_to(wiki).as_posix(): p.read_text(encoding="utf-8", errors="replace")
+                      for p in sorted((wiki / "raw" / TEAM / "docs" / "adr").glob("*.md"))})  # fmt: skip
+    return [thing for d in adrs.values() if d["status"] == "accepted" and not d["replaced_by"] for thing in d["rules_out"]]
 
 
 def judged(project: Path, files: set[str]) -> tuple[list[str], list[tuple[float, str, list[dict]]], str, object]:
@@ -922,8 +1033,9 @@ def judged(project: Path, files: set[str]) -> tuple[list[str], list[tuple[float,
     wiki = wiki_of(project)
     if wiki:  # the team's own names: what every project in the wiki says it uses
         names = [*names, *(name for page in sorted(wiki.glob(f"raw/*/{POINTER}")) for name in uses(page.read_text(encoding="utf-8")))]
-    everyday = wiki / TOOLS if wiki else KIT / TOOLS  # settled once for every project: the wiki's own list, once it has one
-    tools = listed(everyday.read_text(encoding="utf-8"), "Tools") if everyday.is_file() else []
+    everyday = wiki / TOOLS if wiki and (wiki / TOOLS).is_file() else KIT / TOOLS  # the wiki's own list, or else the kit's
+    ruled = {same(thing) for thing in ruled_out(wiki)} if wiki else set()  # a thing a team decision rules out is never everyday
+    tools = [(name, rest) for name, rest in listed(everyday.read_text(encoding="utf-8"), "Tools") if same(name) not in ruled]
     lists = {"uses": settling(said, also), "not used": settling(away, also), "tools": settling(tools, also),
              "itself": settling([(project.name, "")], also)}  # fmt: skip
 
@@ -931,17 +1043,28 @@ def judged(project: Path, files: set[str]) -> tuple[list[str], list[tuple[float,
         """Which list settles a name: uses, not used, tools or itself. Empty when none does."""
         return next((way for way, lines in lists.items() if named(name, lines, also)), "")
 
-    shown = {name: lines for name, lines in evident(project, files, wiki).items() if not how(name)}  # certain: no judge needed
+    def placed(name: str, lines: list[dict]) -> bool:
+        """Under `## Not used`, with a reason that says where each certain line is: its file, or the file's folder."""
+        reason = " ".join(f"{n} {why}" for n, why in away if named(name, settling([(n, "")], also), also)).lower()
+        return bool(reason) and all(line["file"].lower() in reason or f"{line['file'].split('/')[0].lower()}/" in reason
+                                    or line["file"].split("/")[0].lower() in reason.split() for line in lines)  # fmt: skip
+
+    # Certain: no judge is needed, and only `## Uses` settles it, or `## Not used` with a reason that says
+    # where each line is, such as a test's sample code. Otherwise it is flagged again: the code shows it used.
+    shown = {name: lines for name, lines in evident(project, files, wiki).items()
+             if how(name) not in ("uses", "tools") and not (how(name) == "not used" and placed(name, lines))}
     rated = [(1.0, name, pick(lines, 2)) for name, lines in shown.items()]
     if installed is None:
         rated.sort(key=lambda one: one[1])
-        keep_flags(project, rated, how)
+        keep_flags(project, rated, how, every=False)
         return found, rated, "No judge is installed here, so `## Uses` was checked only against the lines in evidence.md.", how
     seen = mentions(project, set(names), files, also)
     asked = {name: pick(lines, settings.get("lines", 8)) for name, lines in seen.items() if not how(name) and name not in shown}
     try:
         got = scores(bundle, settings, {name: [line["text"] for line in lines] for name, lines in asked.items()})
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as why:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as why:
+        rated.sort(key=lambda one: one[1])
+        keep_flags(project, rated, how, every=False)
         return found, rated, f"The judge in {bundle} did not run, so `## Uses` was checked only against the lines in evidence.md: {why}", how
     for name, lines in asked.items():
         best = sorted(zip(got[name], range(len(lines))), key=lambda one: (-one[0], one[1]))[:2]  # its two most convincing lines
@@ -953,12 +1076,13 @@ def judged(project: Path, files: set[str]) -> tuple[list[str], list[tuple[float,
     return found, rated, "", how
 
 
-def keep_flags(project: Path, rated: list[tuple[float, str, list[dict]]], how) -> None:
+def keep_flags(project: Path, rated: list[tuple[float, str, list[dict]]], how, every: bool = True) -> None:
     """The wiki's flags.jsonl, the record the judge learns from: one line when the judge first flags a thing in
     a project, with its score and the lines that showed it, and one line when that thing is settled, with the
     list that settled it, or `gone` when the code no longer shows it. A flag that is still open is not written
-    again. The text of a line is kept only from a file the project has committed, as raw/ holds only what is
-    committed. Nothing is written for a project no wiki lists."""
+    again. The text of a line is kept only from a file the project has committed and not changed since, as
+    raw/ holds only what is committed. When the judge did not read the project (`every` false), a flag no list
+    settles is not taken as gone: the judge may still find it. Nothing is written for a project no wiki lists."""
     wiki = wiki_of(project)
     if wiki is None:
         return
@@ -970,13 +1094,15 @@ def keep_flags(project: Path, rated: list[tuple[float, str, list[dict]]], how) -
                 waiting[one["name"]] = one
             else:
                 waiting.pop(one["name"], None)
-    date, kept = time.strftime("%Y-%m-%d"), set(git(project, "ls-files", "-z").stdout.split("\0"))
+    date = time.strftime("%Y-%m-%d")
+    kept = set(git(project, "ls-files", "-z").stdout.split("\0")) - dirty(project)
+    kept = {rel for rel in kept if rel and not (project / rel).is_symlink()}
     flagged = {name for _, name, _ in rated}
     new = [{"date": date, "project": project.name, "kind": "flag", "name": name, "score": round(sure, 4),
             "lines": [{"file": line["file"], "line": line["line"], **({"text": line["text"]} if line["file"] in kept else {})} for line in proof]}
            for sure, name, proof in rated if name not in waiting]  # fmt: skip
     new += [{"date": date, "project": project.name, "kind": "settled", "name": name, "how": how(name) or "gone"}
-            for name in waiting if name not in flagged]  # fmt: skip
+            for name in waiting if name not in flagged and (every or how(name))]  # fmt: skip
     if new:
         with log.open("a", encoding="utf-8") as out:
             out.write("".join(json.dumps(line) + "\n" for line in new))
@@ -985,9 +1111,11 @@ def keep_flags(project: Path, rated: list[tuple[float, str, list[dict]]], how) -
 def unlisted(project: Path, files: set[str]) -> tuple[list[str], str]:
     """What `miki index` prints of the judge's reading: what is wrong with the two lists, then the five things
     it is most sure the code uses and neither list settles, each with its two lines, and how many wait behind."""
-    found, rated, why, _ = judged(project, files)
+    found, rated, why, how = judged(project, files)
     for _, name, proof in rated[:SHOWN]:
-        found.append(f"{POINTER} does not list {name}, which the code may use: " + ", ".join(f"{line['file']}:{line['line']}" for line in proof))
+        where = ", ".join(f"{line['file']}:{line['line']}" for line in proof)
+        found.append(f"{POINTER} has {name} under `## {NOT_USED}`, and the code uses it for certain: {where}" if how(name) == "not used"
+                     else f"{POINTER} does not list {name}, which the code may use: {where}")  # fmt: skip
     if rated:
         found.append((f"{len(rated) - SHOWN} more wait behind these. " if len(rated) > SHOWN else "")
                      + f"Settle each one on {POINTER}: a line under `## Uses`, or a line under `## {NOT_USED}` that says "
@@ -996,52 +1124,49 @@ def unlisted(project: Path, files: set[str]) -> tuple[list[str], str]:
 
 
 def settle(project: Path) -> int:
-    """Have the project's own agent settle what the judge flagged: one call, with every flag and the lines
-    that show it, by the rules in the kit's settle.md. Then the judge reads the project again, so each answer
-    is checked and logged. The change is committed alone, unless the page had changes of its own waiting or
-    the project takes changes by pull request and its remote has the branch it is on. An agent that changed
-    any other file has nothing committed. A thing on `## Uses` that no decision names is handed over the same
-    way, for the agent to write that decision. No flag and no gap, no agent."""
+    """Have the project's own agent settle what the check found: one call, with every flag and the lines that
+    show it, and every thing on `## Uses` that no decision names, by the rules in the kit's settle.md. Then
+    the check reads the project again, so each answer is checked and logged. What the agent changed is
+    committed alone, unless one of those files had changes of its own waiting or the project takes changes by
+    pull request and its remote has the branch it is on. An agent that changed any file it may not has
+    nothing committed. Nothing to ask, no agent."""
     files = code_files(project)
     found, rated, why, _ = judged(project, files)
     gaps = undecided(project)
     if why:
         print(why, file=sys.stderr)
-        if not rated and not gaps:
-            return 1
-    if not rated and not gaps:
+    asking = rated  # a thing left open last time is asked again: a line on the status page settles nothing
+    if not asking and not gaps:
         print("\n".join(found) if found else f"{project.name}: nothing is flagged, so nothing was settled and no agent was started.")
         return 1 if found else 0
-    ours = (POINTER, STATUS, "docs/adr")  # the decisions a thing joins `## Uses` with
-    waiting = git(project, "status", "--porcelain", "--", *ours).stdout.strip()
-    before = set(git(project, "status", "--porcelain", "-uall").stdout.splitlines())
-    asked = "; ".join(f"{i}) {name}: " + ", ".join(f"{line['file']}:{line['line']}" for line in proof) for i, (_, name, proof) in enumerate(rated, 1))
+    waiting = dirty(project)
+    asked = "; ".join(f"{i}) {name}: " + ", ".join(f"{line['file']}:{line['line']}" for line in proof) for i, (_, name, proof) in enumerate(asking, 1))
     request = "Settle. " + (KIT / "settle.md").read_text(encoding="utf-8")
-    request += f"\nThe judge flagged: {asked}" if rated else ""
+    request += f"\nThe judge flagged: {asked}" if asking else ""
     request += "\nThe check found: " + "; ".join(gaps) if gaps else ""
-    if not agent(project, request, POINTER):
+    changed = agent(project, request, POINTER, RECORD)
+    if changed is None:
         return 1
-    found, left, why, how = judged(project, files)
-    if why:
-        print(why, file=sys.stderr)
+    found, left, after, how = judged(project, files)
+    if after:
+        print(after, file=sys.stderr)
+        if not why:  # the judge read the project before the agent and not after: its answers went unchecked
+            print(f"{project.name}: the judge did not read the project again, so the answers were not checked and nothing was committed.")
+            return 1
     still = {name for _, name, _ in left}
-    for _, name, _ in rated:
+    for _, name, _ in asking:
         print(f"{name}: " + ("left open" if name in still else SETTLED.get(how(name), "no longer flagged")))
     gaps = undecided(project)
     print("\n".join([*found, *gaps]), end="\n" if found or gaps else "")
-    strayed = sorted(line[3:] for line in set(git(project, "status", "--porcelain", "-uall").stdout.splitlines()) - before
-                     if not line[3:].startswith(ours))  # fmt: skip
     wiki = wiki_of(project)
-    by_pull_request = bool(wiki and (wiki / "miki.json").is_file() and project.name in config(wiki).get(BY_PR, []))
-    if strayed:
-        print(f"The agent also changed {', '.join(strayed)}, which it was not asked to. Nothing was committed.")
-        return 1
-    if waiting:
-        print(f"{project.name}: {POINTER} or {STATUS} had changes of its own, so what was settled is written and not committed.")
+    by_pull_request = bool(wiki and project.name in config(wiki).get(BY_PR, []))
+    if waiting & set(changed):
+        print(f"{project.name}: the agent changed {', '.join(sorted(waiting & set(changed)))}, which had changes of its own, "
+              "so what was settled is written and not committed.")
     elif by_pull_request and shared(project):
         print(f"{project.name}: what was settled is written and not committed: this project takes changes by pull request, so the next one carries it.")
     else:
-        commit(project, "Settle what the check flagged", *[path for path in ours if (project / path).exists()])
+        commit(project, "Settle what the check flagged", *changed)
     return 1 if still or found or gaps else 0
 
 
@@ -1117,6 +1242,8 @@ def for_project(finding: str) -> bool:
     return any(part in finding for part in PROJECT_SIDE)
 
 
+RECORD = (POINTER, STATUS, "docs/log.md", "docs/adr/[0-9]*.md")  # what a project's agent may change when miki asks it
+CURATED = ("wiki/*",)  # what the wiki's agent may change: never raw/, the sources its pages are checked against
 FILES_ONLY = "Read,Glob,Grep,Edit,Write"  # all an agent miki starts may do: find, read and write files
 AGENTS = {  # the agents miki can start with one request. Cortex Code takes every word after --allowed as a tool, so the request goes first
     "claude": lambda sentence: ["claude", "-p", sentence, "--permission-mode", "acceptEdits", "--allowedTools", FILES_ONLY],
@@ -1136,17 +1263,26 @@ def starts(sentence: str) -> list[str] | None:
     return next((command(sentence) for name, command in AGENTS.items() if shutil.which(name)), None)
 
 
-def agent(main: Path, sentence: str, must: str = "wiki/index.md") -> bool:
-    """Start the agent in a repo with one request. It finished if it exits clean and `must` is there."""
+def agent(main: Path, sentence: str, must: str, may: tuple[str, ...]) -> list[str] | None:
+    """Start the agent in a repo with one request. It finished if it exits clean, `must` is there, and every
+    file it changed matches one of `may`. Returns the files it changed, or None when it did not finish: then
+    nothing it wrote is committed, and miki names each file it changed that it may not."""
     command = starts(sentence)
     if command is None:
         print("There is no agent to start: this machine has neither `claude` nor `cortex`, and MIKI_AGENT names no command.")
-        return False
+        return None
+    before = files_of(main)
     done = subprocess.run(command, cwd=main)
+    after = files_of(main)
+    changed = sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
+    strayed = [path for path in changed if not any(fnmatch.fnmatchcase(path, one) for one in may)]
+    if strayed:
+        print(f"The agent also changed {', '.join(strayed)}, which it may not. Nothing was committed.")
+        return None
     if done.returncode or not (main / must).is_file():
         print("The agent did not finish. Nothing was committed.")
-        return False
-    return True
+        return None
+    return changed
 
 
 def left_out(finding: str) -> bool:
@@ -1170,36 +1306,50 @@ def publish(main: Path) -> None:
 
 
 def ingest(main: Path) -> int:
-    rules = put(main / "AGENTS.md", (KIT / "rules.md").read_text(encoding="utf-8"))
+    """Copy what changed, have the wiki's agent curate it in one call, check its pages against the copies,
+    have it repair what is wrong in one more call, and commit. The agent may change only wiki/: one that
+    changes a copy in raw/, the evidence its pages are checked against, has nothing committed, and the
+    copies are made again from the projects."""
+    put(main / "AGENTS.md", (KIT / "rules.md").read_text(encoding="utf-8"))
+    rules = bool(git(main, "status", "--porcelain", "--", "AGENTS.md").stdout.strip())  # committed only once an ingest under them is
     waiting = sync(main)
     if rules:  # the kit's rules changed since this wiki was written: every source is read again
-        commit(main, "Follow the kit's rules as they are now", "AGENTS.md")
         waiting = sorted(digest(main))
     data = config(main)
     settled = data.get("open", [])  # what the last repair left as it was: not asked again
     found = check(main, data)
     if not waiting and found == settled:
-        commit(main, "Update what is open", OPEN)  # work in a project came after its status page
+        write_decisions(main)  # miki's own pages are written again every time: nothing else checks them
+        write_open(main, data)
+        commit(main, "Update what is open and what was decided", OPEN, DECISIONS)
         if (main / FLAGS).is_file():
             commit(main, "Log what the judge flagged", FLAGS)
         print("Nothing to ingest, so no agent was started.")
         publish(main)
         return 0
     reading = [f for f in waiting if not IS_STATUS.match(f)]  # a status page is copied by miki: no agent reads it
+    before = pages_text(main)
     said = "Its rules changed, so bring every page in line with them. Read again: " if rules else "Changed since the last ingest: "
-    if reading and not agent(main, "Ingest. Follow AGENTS.md. " + said + ", ".join(reading)):
+    if reading and agent(main, "Ingest. Follow AGENTS.md. " + said + ", ".join(reading), "wiki/index.md", CURATED) is None:
+        sync(main)  # what the agent changed in raw/ is copied again from the projects
         return 1
-    new = [f for f in check(main, data) if f not in settled]
+    new = [f for f in check(main, data) if f not in settled] + lost(main, before, set(reading))
     wrong = [f for f in new if not left_out(f) and not for_project(f)]
     if wrong:
         print(f"The check found {len(wrong)} page(s) to repair.")
-        if not agent(main, "Repair. Follow AGENTS.md. The check found: " + "; ".join(f"{i}) {f}" for i, f in enumerate(wrong, 1))):
+        asked = "Repair. Follow AGENTS.md. The check found: " + "; ".join(f"{i}) {f}" for i, f in enumerate(wrong, 1))
+        if agent(main, asked, "wiki/index.md", CURATED) is None:
+            sync(main)
             return 1
     write_decisions(main)
     write_open(main, data)
-    still = {about(f) for f in check(main, data)}  # before the sources count as read
+    after = check(main, data) + lost(main, before, set(reading))  # before the sources count as read
+    still = {about(f) for f in after}
     date = time.strftime("%Y-%m-%d %H:%M")
     lines = [{"date": date, "finding": f, "kind": "wrong", "fixed": about(f) not in still} for f in wrong]
+    known = {about(f) for f in [*wrong, *settled]}
+    lines += [{"date": date, "finding": f, "kind": "wrong", "fixed": False, "by": "repair"} for f in after  # the repair made it
+              if about(f) not in known and not left_out(f) and not for_project(f)]
     lines += [{"date": date, "finding": f, "kind": "project"} for f in new if for_project(f)]  # for the project's agent to settle
     skipped = sorted(f.split(" states ")[0] for f in new if left_out(f))
     if skipped:  # left out on purpose, by the rules: one line for the ingest, naming the files
@@ -1213,7 +1363,7 @@ def ingest(main: Path) -> int:
     put(main / "miki.json", json.dumps(data, indent=2) + "\n")
     names = sorted({f.split("/")[1] for f in waiting})
     commit(main, "Ingest " + ", ".join(names) if names else "Repair the wiki",
-           "miki.json", "raw", "wiki", *[log for log in (LOG, FLAGS) if (main / log).is_file()])  # fmt: skip
+           "AGENTS.md", "miki.json", "raw", "wiki", *[log for log in (LOG, FLAGS) if (main / log).is_file()])  # fmt: skip
     publish(main)
     return 0
 
@@ -1258,6 +1408,7 @@ def main(argv: list[str]) -> int:
     elif argv[0] == "check":
         found = check(where, config(where))
         print("\n".join(found) if found else "The wiki and its sources agree.")
+        return 1 if found else 0
     else:
         return ingest(where)
     return 0

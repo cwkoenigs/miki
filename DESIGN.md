@@ -159,8 +159,8 @@ miki
 ```
 
 Four helpers carry every write: `git` runs git in a repo, `put` writes a file only when it differs,
-`commit` commits named paths only, and `agent` starts a model with one sentence and says whether it
-finished. `starts` picks the command for it: Claude Code, or Cortex Code where there is no `claude`,
+`commit` commits named paths only and stops miki when git refuses, and `agent` starts a model with one
+sentence, and returns the files it changed, or nothing when it did not finish or changed a file it may not. `starts` picks the command for it: Claude Code, or Cortex Code where there is no `claude`,
 or what `MIKI_AGENT` names.
 
 ## Where everything lives
@@ -293,6 +293,9 @@ out   exit 0, and the file the request was about is there
 
 - **Four requests:** `Describe.` in a project, `Settle.` in a project, `Ingest.` and `Repair.` in the wiki.
 - **It may find, read and write files,** and nothing else. Its rules are the repo's `AGENTS.md`.
+- **It may change only the files of its request:** in a project, `docs/wiki.md`, `docs/status.md`,
+  `docs/log.md` and `docs/adr/NNN-*.md`; in the wiki, `wiki/`. miki compares every file before and after,
+  by content; any other change, and nothing is committed.
 - **miki trusts none of it:** what the agent wrote is checked by plain code, or by the judge, before a commit.
 
 ### 4. The wiki repo: what miki keeps and people read
@@ -355,3 +358,7 @@ Uses list, a decision that names it, and the wiki, and each decision is on the w
 minutes, six agent calls: three records, two settles, one ingest. The two settles are the check doing its
 job: in two of three projects the record listed the new thing and wrote no decision, and `miki settle`
 had the agent write it.
+
+A clean proof shows the design working when every step behaves. An outside review, Codex on GPT-6.3-Astra,
+then found where a step could misbehave and still be called done; ADR 012 records what closed them, and
+`FailSafe` in the tests holds one case for each, each shown to fail on the code before it.
