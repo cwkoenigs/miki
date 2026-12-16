@@ -20,6 +20,7 @@ record into one wiki. Why it is built as it is: the decisions below.
 - canon — the tests check that no template names it
 - the OpenAI API — sample code in tests/
 - Slack — sample code in tests/
+- Redis — sample code in tests/
 - Docker — miki reads a project's Dockerfile and compose files as code; it does not run Docker
 - ds-next — an example of another repo in settle.md and in a docstring, and a history note in DESIGN.md
 
@@ -54,6 +55,7 @@ Every file in `docs/`, written by `miki index`. Do not edit this list.
 - [14. What is checked is what is committed](adr/014-what-is-checked-is-what-is-committed.md) — accepted
 - [15. One commit, one rollback, one name](adr/015-one-commit-one-rollback-one-name.md) — accepted
 - [16. Agents work in a checkout of their own](adr/016-agents-work-in-a-checkout-of-their-own.md) — accepted
+- [17. What lands is what was checked](adr/017-what-lands-is-what-was-checked.md) — accepted
 
 ### notes
 

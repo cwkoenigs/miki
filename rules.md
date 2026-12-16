@@ -29,6 +29,7 @@ After an ingest, `miki` checks what has to be exact: every name in code font, an
 - **A page states something its source does not.** Open the source and write the fact as the source has it, copied exactly. If another source has it, name that source too. If no source has it, take it out.
 - **A source states what the wiki stated before and does not now.** A page dropped a fact its source still has: put it back, as the source has it, and cite the source.
 - **A page cites a file that is gone.** Take the fact out, unless another source still states it.
+- **A page states something and cites no source.** Find the source that states it, copy the fact as the source has it and cite the source. If no source has it, take it out.
 - **A page cites a decision that another one replaced.** Say it was replaced and cite the decision that replaced it, or take the old one out.
 - **A note that no wiki page cites.** Put the note's facts on the page of the thing they are about, or, when they are about nothing shared, say in one line on the project's page what the note is about. Cite the note.
 - **The index has no link to a project's docs.** On that project's line under `## Projects` in `wiki/index.md`, add `[docs](../raw/<project>/docs/wiki.md)`.

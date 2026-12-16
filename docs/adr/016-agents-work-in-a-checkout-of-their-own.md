@@ -22,9 +22,9 @@ commit left out, uncommitted code the check read and the commit did not hold.
   or when a change of the person's own would be lost; then nothing changes there and miki says so.
 - **A run that fails is thrown away whole**: the checkout is removed. Nothing is put back, because nothing
   of the person's was touched. The one repo still watched is the project's wiki, where an agent may change
-  nothing; what it changes there is put back, from a copy of each change of the person's, whatever its size.
+  nothing; a change there is said and left as it is, and nothing is written (ADR 017).
 - **What is checked is the commit**: the code as committed, the pages as committed, and every page the
-  agent wrote, even one the wiki's `.gitignore` would drop. An ingest takes from the person's folder only
+  agent wrote; a page the wiki's `.gitignore` would drop is refused, as a file the commit would not hold. An ingest takes from the person's folder only
   the team's documents in `raw/docs/` and `flags.jsonl`, never a file git ignores.
 - **When the check still fails after a settle**, the answer is written in the person's folder, not
   committed, for them to finish or put back, as before.

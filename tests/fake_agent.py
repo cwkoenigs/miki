@@ -17,6 +17,7 @@ pages fresh, so a changed or removed fact is handled.
     FAKE_NO_USES=1         on a describe, say what the project is and not what it uses
     FAKE_BROKEN_LINK=1     on a describe, also link a page that is not there
     FAKE_LINK=FILE         on a settle, also replace FILE with a link to ../outside.md
+    FAKE_RUN=COMMAND       first run COMMAND in a shell where the agent runs: a person working meanwhile, or an agent doing what it may not
 
 Asked to settle, in a project: it puts the first thing the judge flagged under `## Uses`, each other one
 under `## Not used` with a reason, and one named Unsure on neither list. It writes one decision naming
@@ -24,10 +25,13 @@ what it put on `## Uses` and each thing the check found no decision for.
 """
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 request = sys.argv[1]
+if os.environ.get("FAKE_RUN"):
+    subprocess.run(os.environ["FAKE_RUN"], shell=True, check=True)
 if request.startswith("Describe."):  # asked in a project, not in the wiki: say what it is and uses, and stop
     home = Path("docs/wiki.md")
     mark = "<!-- miki:pages:start -->"
