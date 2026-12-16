@@ -34,6 +34,5 @@ with no reason: write it once, as the check says, with its reason.
 
 Write each name as the flag gives it, so the check finds it. Both lists are what the judge learns from
 next, so write what is true, never a line only to quiet the check. Keep the `## Pages` list as it is.
-Add one line to `docs/log.md` for each thing you put on `## Uses` or take off it, and for each decision you
-write. Change no file but `docs/wiki.md`, `docs/status.md`, `docs/log.md` and the decisions in `docs/adr/`,
+miki adds the line to `docs/log.md` that says what was settled, once it commits. Change no file but `docs/wiki.md`, `docs/status.md`, `docs/log.md` and the decisions in `docs/adr/`,
 and do not commit: miki commits what you wrote. A change to any other file means nothing is committed.

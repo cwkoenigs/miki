@@ -15,6 +15,7 @@ pages fresh, so a changed or removed fact is handled.
     FAKE_FAIL_REPAIR=1     on a repair, exit 1 having changed nothing
     FAKE_IN_PAGES=1        on a settle, write its answers inside the list of pages miki writes
     FAKE_NO_USES=1         on a describe, say what the project is and not what it uses
+    FAKE_BROKEN_LINK=1     on a describe, also link a page that is not there
     FAKE_LINK=FILE         on a settle, also replace FILE with a link to ../outside.md
 
 Asked to settle, in a project: it puts the first thing the judge flagged under `## Uses`, each other one
@@ -30,7 +31,8 @@ request = sys.argv[1]
 if request.startswith("Describe."):  # asked in a project, not in the wiki: say what it is and uses, and stop
     home = Path("docs/wiki.md")
     mark = "<!-- miki:pages:start -->"
-    said = "A stand-in project.\n\n" + ("" if os.environ.get("FAKE_NO_USES") else "## Uses\n\n")
+    said = "A stand-in project." + (" See [the plan](gone.md)." if os.environ.get("FAKE_BROKEN_LINK") else "") + "\n\n"
+    said += "" if os.environ.get("FAKE_NO_USES") else "## Uses\n\n"
     home.write_text(home.read_text(encoding="utf-8").replace(mark, said + mark), encoding="utf-8")
     if os.environ.get("MIKI_TEST_DESCRIBED"):
         with open(os.environ["MIKI_TEST_DESCRIBED"], "a", encoding="utf-8") as asked:

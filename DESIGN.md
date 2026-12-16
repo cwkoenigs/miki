@@ -293,10 +293,13 @@ out   exit 0, and the file the request was about is there
 
 - **Four requests:** `Describe.` in a project, `Settle.` in a project, `Ingest.` and `Repair.` in the wiki.
 - **It may find, read and write files,** and nothing else. Its rules are the repo's `AGENTS.md`.
+- **It works in miki's checkout of the repo** (ADR 016): a `git worktree` of the last commit, in a folder of
+  its own. The whole check reads it, miki commits there, and the person's folder is fast-forwarded to that
+  commit. A run that fails is thrown away whole.
 - **It may change only the files of its request:** in a project, `docs/wiki.md`, `docs/status.md`,
-  `docs/log.md` and `docs/adr/NNN-*.md`, and nothing in the project's wiki; in the wiki, `wiki/`. miki
-  compares every file before and after, by content, ignored ones too; any other change, or an agent that
-  fails, and every file it changed is put back, from a copy taken before it ran, and nothing is committed.
+  `docs/log.md` and `docs/adr/NNN-*.md` above 000, and nothing in the project's wiki; in the wiki,
+  `wiki/`. miki compares every file before and after, by content, ignored ones too; any other change, or an
+  agent that fails, and nothing is written.
 - **No agent starts over a person's work:** a record file with changes not committed, and it waits.
 - **miki trusts none of it:** what the agent wrote is checked by plain code, or by the judge, before a commit.
 
@@ -347,12 +350,12 @@ The same day the proof was made to score decisions too, and two weak links were 
 ```text
 link        done by                      checked by
 make        miki new, plain code         miki index on the fresh project: it passes at once
-describe    the project's agent          the whole check on the commit it would make; a gap is settled before it is
+describe    the project's agent          the whole check on miki's checkout; a gap is settled before it is committed
 record      the project's agent          miki index: evidence.md, the judge, a decision for each Uses line
-settle      the project's agent          the whole check on the commit it would make; a finding left: nothing committed
+settle      the project's agent          the whole check on miki's checkout; a finding left: nothing committed
 copy        miki sync, plain code        a hash of every file in raw/
-curate      the wiki's agent             miki check, against raw/ and what it stated before; one repair call;
-                                         a failure puts wiki/ back as committed
+curate      the wiki's agent             miki check on miki's checkout of the wiki, against raw/ and what it
+                                         stated before; one repair call; a failure is thrown away
 decisions   miki, plain code             miki check: status, numbers, Supersedes, what a team rules out,
                                          and the decisions page against the ADRs
 ```
@@ -371,7 +374,9 @@ found checks that held on the usual path and not on another; ADR 013 records tho
 holds their cases. A third ran each on its failure paths, a failure followed by a retry most of all; ADR
 014 makes what is checked what is committed, and `ThirdReview` holds those cases. A fourth found where a
 retry could pass what the first run failed; ADR 015 gives each run one candidate commit, one rollback and
-one way to read a name, and `FourthReview` checks the repos after each failure and after its retry.
+one way to read a name, and `FourthReview` checks the repos after each failure and after its retry. A fifth
+found the cause under most of what was left: agents wrote in the person's folder. ADR 016 has them write
+in miki's own checkout, which the check reads and miki commits, and `FifthReview` holds those cases.
 
 Two things stay with the person, by choice (ADR 013). The judge does not read a thing again once the
 agent put it under `## Not used`: the reason is the answer, and the diff shows it. A line `evidence.md`

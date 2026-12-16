@@ -124,9 +124,11 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
    the project's agent reads every flag with its lines and writes each thing under `## Uses` or
    under `## Not used` with its reason, and writes the decision for each thing on `## Uses` that
    has none. The rules it follows are `settle.md` in the miki
-   folder; they are the only copy. It prints how each thing was settled. miki runs the whole check
-   on the commit it would make and commits the change alone, unless the check still finds
-   something or the repo takes changes by pull request and you are on a branch its remote has.
+   folder; they are the only copy. It prints how each thing was settled. The agent works in a
+   checkout of the last commit, so it reads committed code only: commit what it should see first.
+   miki runs the whole check there, commits the change alone with a line on `docs/log.md`, and
+   brings this folder to that commit, unless the check still finds something or the repo takes
+   changes by pull request and you are on a branch its remote has.
    When the check still finds something, the answer is written and not committed: finish it by
    hand and commit it, or put it back with `git restore` and settle again. No agent is started
    while `docs/wiki.md`, `docs/status.md`, `docs/log.md` or a decision has changes not committed.
