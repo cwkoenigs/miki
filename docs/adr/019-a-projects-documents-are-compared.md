@@ -15,7 +15,9 @@ Knowledge, a separate tool with a wiki of its own, had such a check. Two wikis f
 `miki compare PROJECT` finds where a project's committed documents disagree, by a program of its own,
 `compare.py`, behind the contract in DESIGN.md. A model, Claude Code or Cortex Code, reads with no tools. It
 finds and never writes: plain code looks up the words of every statement, and leaves out what is not there.
-What plain code can tell it does not ask: a decision's status, and that a log is a record of its day.
+What plain code can tell it does not ask: a decision's status, and that a log is a record of its day. So is
+a design handoff, any document in a folder named `design_handoff…`: it says what was asked for then, and the
+product moves on. The cost is that one people still follow is not compared.
 
 Two accepted decisions where the later one reverses the earlier are a disagreement. A decision says itself
 that it was replaced: marking it superseded settles it.
