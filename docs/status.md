@@ -17,6 +17,7 @@ These results cover sample projects. No connected projects were settled as part 
 ## Next
 
 - `miki compare` with Cortex Code is not tested.
+- `miki open` shows a Mermaid diagram as its source, and shows the wiki only on the machine that holds it.
 - Decisions that drift between projects are not compared yet, only the documents of one.
 - Wikis connected before ADR 007 fail `miki index` until each project has a decision for each thing on `## Uses`. One `miki settle` in each project writes them.
 - `cortex exec` is refused on a personal account; test miki with Cortex Code on a work account.

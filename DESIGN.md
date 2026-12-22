@@ -151,6 +151,13 @@ miki
 │       ├── Supersedes               that names no decision, or leads back to itself
 │       ├── a replaced decision      still accepted, or cited without what replaced it
 │       └── a team decision          that rules out what a project uses
+├── open [MAIN]                      read the wiki in the browser: this machine's own, when none is named
+│   └── view.py                      a program of its own; it only reads, each page from disk as it is opened
+│       ├── /                        wiki/index.md, with each project's link leading to its README
+│       ├── /raw/<project>/          its README, with its documents beside it
+│       ├── /<a file's path>         that file: Markdown as a page, anything else as it is
+│       ├── /compared/<project>      where its documents disagree
+│       └── /search                  every document with the words
 └── ingest MAIN                      curate what changed
     ├── put                          AGENTS.md from rules.md: changed rules, read all again
     ├── sync                         as above
