@@ -81,8 +81,11 @@ nav a { display: block; padding: .3rem .5rem; color: var(--ink); border-radius: 
 nav a:hover { background: var(--here); text-decoration: none; }
 nav [aria-current] { background: var(--here); font-weight: 600; }
 nav h2, nav summary { margin: 1.25rem 0 .25rem; padding: 0 .5rem; font-size: .8rem; font-weight: 650; color: var(--soft); }
-nav summary { margin-top: .6rem; cursor: pointer; overflow-wrap: anywhere; }
-nav b { font-weight: 500; color: var(--soft); }
+nav summary { margin: 0; padding: .3rem .5rem; font-size: inherit; font-weight: 500; color: var(--ink); border-radius: 5px; cursor: pointer; overflow-wrap: anywhere; }
+nav summary:hover { background: var(--here); }
+nav details ul { margin: .1rem 0 .6rem .8rem; padding-left: .5rem; border-left: 1px solid var(--line); }
+nav .back { color: var(--link); }
+nav .project { margin: .9rem 0 .4rem; padding: 0 .5rem; font-size: 1.05rem; font-weight: 650; overflow-wrap: anywhere; }
 
 main { grid-area: main; padding: 1.5rem 2.5rem 5rem; }
 article, .note { max-width: 52rem; margin: 0 auto; }
