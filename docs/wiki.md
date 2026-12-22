@@ -59,6 +59,7 @@ Every file in `docs/`, written by `miki index`. Do not edit this list.
 - [18. Check the source and destination before writing](adr/018-bug-check-before-writing.md) — accepted
 - [19. A project's documents are compared with each other](adr/019-a-projects-documents-are-compared.md) — accepted
 - [20. The wiki is read in a browser, from its own files](adr/020-the-wiki-is-read-in-a-browser.md) — accepted
+- [21. What the projects decided is compared](adr/021-what-projects-decided-is-compared.md) — accepted
 
 ### notes
 

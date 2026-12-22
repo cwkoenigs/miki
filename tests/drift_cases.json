@@ -1,0 +1,24 @@
+[
+  {"name": "one of three keeps secrets elsewhere", "drift": ["shop"], "projects": {
+    "billing": "# 1. Secrets live in the keychain\n\n## Status\n\naccepted\n\n## Decision\n\nEvery password and token is kept in the system keychain. No file in the repo holds one.\n",
+    "churn": "# 4. Where credentials are kept\n\n## Status\n\naccepted\n\n## Decision\n\nWe store all credentials in the operating system's keychain and read them when the job starts.\n",
+    "shop": "# 2. Secrets\n\n## Status\n\naccepted\n\n## Decision\n\nPasswords and tokens are kept in a `.env` file in the project folder, which git ignores.\n"}},
+  {"name": "a project departs from the team's decision", "drift": ["churn"], "projects": {
+    "team": "# 1. Python packages are managed with uv\n\n## Status\n\naccepted\n\n## Decision\n\nEvery Python project installs and locks its packages with uv.\n",
+    "churn": "# 3. Packages\n\n## Status\n\naccepted\n\n## Decision\n\nThe project's Python packages are installed with Poetry, and `poetry.lock` is committed.\n"}},
+  {"name": "a departure with its reason on record", "drift": [], "projects": {
+    "team": "# 1. Python packages are managed with uv\n\n## Status\n\naccepted\n\n## Decision\n\nEvery Python project installs and locks its packages with uv.\n",
+    "churn": "# 3. Packages\n\n## Status\n\naccepted\n\nException to: team/ADR-001\n\n## Context\n\nThe cluster this runs on offers only Conda.\n\n## Decision\n\nThe project's Python packages are installed with Conda.\n"}},
+  {"name": "the same choice in other words", "drift": [], "projects": {
+    "billing": "# 1. Branches\n\n## Status\n\naccepted\n\n## Decision\n\nWork happens on short branches that are merged into `main` by pull request. Nobody commits to `main`.\n",
+    "churn": "# 2. How changes land\n\n## Status\n\naccepted\n\n## Decision\n\nEvery change reaches `main` through a reviewed pull request from a branch of its own.\n",
+    "shop": "# 5. No direct pushes\n\n## Status\n\naccepted\n\n## Decision\n\nPushing to `main` is not allowed. A change is made on a branch and merged with a pull request.\n"}},
+  {"name": "business rules that only look alike", "drift": [], "projects": {
+    "billing": "# 1. Invoice terms\n\n## Status\n\naccepted\n\n## Decision\n\nAn invoice is due 30 days after it is sent.\n",
+    "churn": "# 2. When a customer is lost\n\n## Status\n\naccepted\n\n## Decision\n\nA customer who has not ordered for 90 days counts as lost.\n",
+    "shop": "# 5. Returns\n\n## Status\n\naccepted\n\n## Decision\n\nAn order can be returned within 14 days.\n"}},
+  {"name": "different kinds of thing need different answers", "drift": [], "projects": {
+    "billing": "# 1. The web app is written in TypeScript\n\n## Status\n\naccepted\n\n## Decision\n\nThe screens the office uses in the browser are written in TypeScript with React.\n",
+    "churn": "# 2. The model is written in Python\n\n## Status\n\naccepted\n\n## Decision\n\nThe model's training and scoring jobs are written in Python, as the libraries are there.\n",
+    "shop": "# 5. The phone app is written in Swift\n\n## Status\n\naccepted\n\n## Decision\n\nThe iPhone app is written in Swift with SwiftUI.\n"}}
+]

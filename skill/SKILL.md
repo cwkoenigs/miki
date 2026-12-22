@@ -1,6 +1,6 @@
 ---
 name: miki
-description: "Create, connect, reorganize and keep up a project with miki, the one tool for a repo's docs and the team wiki. Use when the user wants to start a new repo or project, set a project up, connect a repo to the wiki, clean up or reorganize a repo's docs, asks what is next, where things were left off or what is open, wants a handoff, wants a repo checked before a push, or wants the wiki updated or opened in the browser. Triggers: miki, check before I push, check the uses list, do my docs agree, contradictions in the docs, new repo, new project, start a project, set up this repo, connect to the wiki, reorganize the docs, tidy this repo, clean up the docs, what's next, where did we leave off, what is open, anything left, hand this off, open the wiki, show me the docs, update the wiki, ingest."
+description: "Create, connect, reorganize and keep up a project with miki, the one tool for a repo's docs and the team wiki. Use when the user wants to start a new repo or project, set a project up, connect a repo to the wiki, clean up or reorganize a repo's docs, asks what is next, where things were left off or what is open, wants a handoff, wants a repo checked before a push, or wants the wiki updated or opened in the browser. Triggers: miki, check before I push, check the uses list, do my docs agree, contradictions in the docs, are my projects drifting, do my projects agree, best practices across projects, new repo, new project, start a project, set up this repo, connect to the wiki, reorganize the docs, tidy this repo, clean up the docs, what's next, where did we leave off, what is open, anything left, hand this off, open the wiki, show me the docs, update the wiki, ingest."
 user-invocable: true
 ---
 
@@ -166,6 +166,18 @@ It prints each pair of places with the words of both, and changes nothing in the
 
 When it says the run did not finish, no answer is a pass. Read the reason it gives, such as a sign-in, tell
 the user, and run it again after.
+
+## Drift
+
+Run `miki drift WIKI`, the folder `~/.miki` names. It finds where the projects decided the same question differently.
+The first run can take many minutes; when no decision changed it asks nothing. It changes nothing in a project.
+
+1. Open the records of each question under Drift. The model can be wrong: say so when two choices do not differ.
+2. A project that drifts is settled in that project, by the user's choice: its decision changes, or a decision of
+   its own gives the reason with the line `Exception to: team/ADR-NNN`. Do not write either without being asked.
+3. A question with no team decision is settled for all by one in the `team` project. Offer it; do not write it unasked.
+
+When it says the run did not finish, no answer is a pass: run it again.
 
 ## Open
 

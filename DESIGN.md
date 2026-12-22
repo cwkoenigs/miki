@@ -128,6 +128,16 @@ miki
 │   │   └── judge         `agent`    each new pair, three times: the majority decides
 │   ├── print                        each pair of places, word for word
 │   └── put, commit                  compared/<project>.json in the wiki, when it lists the project
+├── drift MAIN                       where the projects decided the same question differently
+│   ├── decided                      each project's decisions at HEAD: status, exceptions, which are the team's
+│   ├── reader                       as under compare
+│   ├── drift.py                     a program of its own; nothing changed, nothing asked
+│   │   ├── read          `agent`    what each new record chose, in words that plain code looks up
+│   │   ├── group         `agent`    the choices that answer the same question, in one request
+│   │   ├── judge         `agent`    each new pair from two projects, three times: the majority decides
+│   │   └── settle                   who drifts: from the team's decision, or from most of three or more
+│   ├── print                        each question, with every project's answer and its place
+│   └── put, commit                  drift.json in the wiki
 ├── sync MAIN                        copy each project into the wiki
 │   ├── for each project
 │   │   ├── skip                     a branch with no docs/wiki.md
@@ -157,6 +167,7 @@ miki
 │       ├── /raw/<project>/          its README, with its documents beside it
 │       ├── /<a file's path>         that file: Markdown as a page, anything else as it is
 │       ├── /compared/<project>      where its documents disagree
+│       ├── /drift                   where the projects decided differently
 │       └── /search                  every document with the words
 └── ingest MAIN                      curate what changed
     ├── put                          AGENTS.md from rules.md: changed rules, read all again
@@ -193,6 +204,7 @@ my-wiki/
 ├── evidence.md          lines that show a thing is used, for certain
 ├── findings.jsonl       each finding, and whether the repair fixed it
 ├── flags.jsonl          each thing the check flagged, and how it was settled
+├── drift.json           what each project decided, and where two of them differ
 ├── compared/            for each project, what its documents state and where two disagree
 ├── templates/           one folder for each type of new project, the kit's five to start
 ├── raw/                 read-only copies: written by miki, never edited
@@ -335,6 +347,13 @@ out   {"findings": [{"topic", "why", "a": {"file", "line", "quote"}, "b": {...}}
 - **It flags and never writes.** A finding is two places in the project's own words. The project settles it.
 - **A run that lost a request is not a pass:** what was read is kept, and the next run asks for the rest.
 
+`drift.py` keeps the same contract across projects, and asks the reader through the same code:
+
+```text
+in    {"reader", "known", "documents": [{"project", "file", "status", "text", "standard": true for the team's, "except": [files]}]}
+out   {"topics": [{"topic", "by": "standard", "most" or null, "drift": [projects], "excused", "sides"}], "notes", "calls", "record"}
+```
+
 ### 5. The wiki repo: what miki keeps and people read
 
 ```text
@@ -346,6 +365,7 @@ out   {"findings": [{"topic", "why", "a": {"file", "line", "quote"}, "b": {...}}
 ├── raw/<project>/           a read-only copy of each project's committed docs
 ├── wiki/                    the pages
 ├── compared/<project>.json  compare.py's record
+├── drift.json               drift.py's record
 ├── flags.jsonl              the judge's record
 └── findings.jsonl           each wrong page, and whether the repair fixed it
 ```

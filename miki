@@ -25,6 +25,10 @@
     miki compare PROJECT      find where PROJECT's committed documents disagree with each other, and print
                               both places, word for word. A model reads them and may change nothing.
                               What it found is kept in the wiki, so a second run asks only about what changed
+    miki drift MAIN           find where the wiki's projects decided the same question differently, and which of
+                              them drift: from a decision of the team's, or, where the team has none, from
+                              what more than half of at least three projects chose. A model reads the
+                              decisions and may change nothing. Kept in the wiki, so only what changed is read
     miki sync MAIN            bring each project's home page up to date, then copy its committed
                               docs/ and prose into raw/. No agent
     miki open [MAIN]          show the wiki in the browser, on this machine only: each project opens on its
@@ -86,6 +90,7 @@ DECISIONS = "wiki/decisions.md"  # every ADR, its status and what replaced it: w
 ADR = re.compile(r"raw/([^/]+)/docs/adr/(\d+)[^/]*\.md$")  # a decision: raw/<project>/docs/adr/003-name.md
 ADR_ID = re.compile(r"(?:([\w.-]+)/)?ADR-?(\d+)\b", re.IGNORECASE)  # ADR-003 is the project's own; team/ADR-001 is another's
 STATUSES = ("proposed", "accepted", "superseded", "rejected")
+CURRENT = {"accepted": "current", "proposed": "draft", "superseded": "superseded", "rejected": "superseded"}  # what a status means to a reader
 ALSO = {"draft": "proposed"}  # other words a status is written with
 TEAM = "team"  # the project whose decisions hold for every project
 DESCRIBE = ("Describe. Write the top of docs/wiki.md, this project's home page, as the Shared knowledge section of "
@@ -107,12 +112,16 @@ FLAGS = "flags.jsonl"  # in the wiki repo: each thing the judge flagged in a pro
 SETTLED = {"uses": "under `## Uses`", "not used": f"under `## {NOT_USED}`", "tools": f"on the wiki's {TOOLS}", "itself": "the project itself"}
 HANDOFF = re.compile(r"(^|/)design[-_ ]handoff[^/]*/", re.IGNORECASE)  # a folder of what a design asked for, when it was handed over
 COMPARED = "compared"  # in the wiki repo: for each project, what its documents state and where two of them disagree
+DRIFT = "drift.json"  # in the wiki repo: what each project decided, and where two of them decided differently
+EXCEPT = re.compile(r"^\W*Exception to\W*:(.*)$", re.IGNORECASE | re.MULTILINE)  # in a decision: the team decision it departs from
 READERS = {  # how each agent answers one request with no tools: text in, text out. compare.py names the file for {answer}
     "claude": ["claude", "-p", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
                "--no-session-persistence", "--model", "sonnet", "--output-format", "text"],
     "cortex": ["cortex", "exec", "--private", "--mode", "code", "--no-mcp", "--max-turns", "1", "--blocked",
                "Bash,Read,Write,Edit,Glob,Grep", "--model", "claude-sonnet-5-5", "--file", "-", "-o", "{answer}"],
 }  # fmt: skip
+NO_READER = ("There is no reader to ask: this machine has neither `claude` nor `cortex`. When MIKI_AGENT names a command "
+             "of your own, name the one that reads in MIKI_READER: it gets the request on stdin and prints the answer.")
 TOKEN = re.compile(r"[a-z0-9][a-z0-9.\-/'&+]*[a-z0-9+]|[a-z0-9]")  # a word, as the judge's training read one
 LOCKS = {"uv.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "cargo.lock", "pixi.lock", "bun.lockb", "pdm.lock"}
 NOT_CODE = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", "site-packages", "vendor", ".next"}
@@ -2327,7 +2336,7 @@ def documents(heads: dict[str, bytes]) -> list[dict]:
         text, role, status = heads[rel].decode("utf-8", errors="replace"), "document", None
         if decision_file(rel):
             role, said = "decision", status_of(text.splitlines())
-            status = {"accepted": "current", "proposed": "draft", "superseded": "superseded", "rejected": "superseded"}.get(said)
+            status = CURRENT.get(said)
         elif rel == "docs/log.md" or rel.rsplit("/", 1)[-1].lower() == "changelog.md":
             role, status = "log", "historical"
         elif HANDOFF.search(rel):
@@ -2353,8 +2362,7 @@ def compare(project: Path) -> int:
         return 2
     command = reader()
     if command is None:
-        print("There is no reader to ask: this machine has neither `claude` nor `cortex`. When MIKI_AGENT names a command "
-              "of your own, name the one that reads in MIKI_READER: it gets the request on stdin and prints the answer.")
+        print(NO_READER)
         return 2
     wiki, known = wiki_of(project), None
     kept = wiki / COMPARED / f"{project.name}.json" if wiki else None
@@ -2389,6 +2397,79 @@ def compare(project: Path) -> int:
     return 1 if found or not finished else 0
 
 
+def decided(main: Path, data: dict) -> tuple[list[dict], list[str]]:
+    """Every project's decision records at its last commit, as drift.py reads them, and the projects with none.
+    A folder with another name for decisions counts too: this only reads. What a file declares, plain code says."""
+    found, without = [], []
+    for name, path in data["projects"].items():
+        heads = committed((main / path).resolve()) or {}
+        records = [rel for rel in sorted(heads) if rel.endswith(PROSE) and (decision_file(rel) or (
+            len(rel.split("/")) > 2 and rel.split("/")[0] == "docs" and rel.split("/")[1].lower() in OLD_HOMES and rel.rsplit("/", 1)[1].lower() != "readme.md"))]  # fmt: skip
+        texts = {rel: heads[rel].decode("utf-8", errors="replace") for rel in records}
+        adrs = {d["file"].removeprefix(f"raw/{name}/"): d for d in decisions({f"raw/{name}/{rel}": text for rel, text in texts.items()}).values()}
+        for rel, text in texts.items():
+            replaced = adrs.get(rel, {}).get("replaced_by")
+            status = "superseded" if replaced else CURRENT.get(status_of(text.splitlines()))
+            found.append({"project": name, "file": rel, "status": status, "text": text, "standard": name == TEAM,
+                          "except": [f"ADR-{int(n):03d}" for said in EXCEPT.findall(text) for other, n in ADR_ID.findall(said) if other.lower() == TEAM]})  # fmt: skip
+        if not records:
+            without.append(name)
+    team = {f"ADR-{int(number.group()):03d}": doc["file"] for doc in found if doc["standard"] and (number := re.match(r"\d+", doc["file"].rsplit("/", 1)[1]))}
+    for doc in found:
+        doc["except"] = [team[number] for number in doc["except"] if number in team]
+    return found, without
+
+
+def drift(main: Path) -> int:
+    """Have drift.py, a program of its own, find where the projects decided the same question differently, and
+    print who drifts. It flags and never writes in a project: there the decision is changed, or its reason recorded."""
+    records, without = decided(main, config(main))
+    if len({doc["project"] for doc in records}) < 2:
+        print("Fewer than two projects have recorded a decision, so there is nothing to compare.")
+        return 2
+    command = reader()
+    if command is None:
+        print(NO_READER)
+        return 2
+    kept, known = guard(main / DRIFT), None
+    if kept.is_file():
+        try:
+            known = json.loads(kept.read_text(encoding="utf-8"))
+        except ValueError:
+            print(f"{kept} could not be read, so every decision is read again.", file=sys.stderr)
+    done = subprocess.run([sys.executable, str(KIT / "drift.py")], stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                          input=json.dumps({"reader": command, "known": known, "documents": records}))  # fmt: skip
+    if done.returncode or not done.stdout.strip():
+        print("The projects were not compared, and nothing was written.")
+        return 2
+    answer = json.loads(done.stdout.strip().splitlines()[-1])
+    topics = answer["topics"]
+    drifts = [one for one in topics if one["drift"]]
+    differ = [one for one in topics if not one["drift"] and one["answers"] > 1 and not one["excused"]]
+    alike = [one for one in topics if one["by"] == "most" and one["answers"] == 1]
+    for heading, some in (("Drift", drifts), ("Decided differently, with no team decision and no majority", differ)):
+        if some:
+            print(f"{heading}\n")
+        for one in some:
+            against = {"standard": "from the team's decision", "most": "from most projects"}.get(one["by"], "")
+            print(f"{one['topic']}" + (f": {', '.join(one['drift'])} {'differs' if len(one['drift']) == 1 else 'differ'} {against}" if one["drift"] else ""))
+            print("".join(f"   {n}) {side['project']}/{side['file']}:{side['line']}: {side['decision']}\n" for side in one["sides"] for n in [side["answer"]]))
+    if alike:
+        print("Most projects agree, and the team has not decided it: " + "; ".join(one["topic"] for one in alike) + ".")
+    for note in [*answer["notes"], *([f"no decision recorded: {', '.join(without)}"] if without else [])]:
+        print(f"Note: {note}.")
+    put(kept, json.dumps(answer["record"], indent=1, ensure_ascii=False) + "\n")
+    commit_connection(main, "Compare what the projects decided", DRIFT)
+    finished = answer["record"]["done"]
+    print(f"{answer['decisions']} decisions in {len({doc['project'] for doc in records})} projects, {len(topics)} question{'s' if len(topics) != 1 else ''} more than one answered: "
+          f"{len(drifts)} with drift, {len(differ)} decided differently" + ("" if finished else ". The run did not finish: run it again") + ". "
+          + (f"{answer['calls']} requests to the reader." if answer["calls"] else "Nothing changed since the last run, so nothing was asked."))  # fmt: skip
+    if drifts:
+        print("Settle each one in the project that drifts: change its decision, or give the reason in a decision with the line `Exception to: team/ADR-NNN`. "
+              "Where the team has not decided, a decision in the team project settles it for all.")
+    return 1 if drifts or not finished else 0
+
+
 def show(argv: list[str]) -> int:
     """Have view.py, a program of its own, show the wiki in the browser: the one named, or this machine's own."""
     named = [one for one in argv if not one.startswith("--")]
@@ -2413,16 +2494,16 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["open"]:
         return show(argv[1:])
     flags, argv = [a for a in argv if a.startswith("--")], [a for a in argv if not a.startswith("--")]
-    if len(argv) < 2 or flags not in ([], ["--by-pull-request"]) or (flags and argv[0] != "add") or argv[0] not in ("init", "install", "new", "add", "index", "settle", "compare", "sync", "check", "ingest") or (argv[0] in ("new", "add") and len(argv) < 3):
+    if len(argv) < 2 or flags not in ([], ["--by-pull-request"]) or (flags and argv[0] != "add") or argv[0] not in ("init", "install", "new", "add", "index", "settle", "compare", "drift", "sync", "check", "ingest") or (argv[0] in ("new", "add") and len(argv) < 3):
         print(__doc__)
         return 2
     where = Path(argv[1]).resolve()
     if argv[0] == "init":
         init(where)
-    elif argv[0] in ("install", "new", "add", "sync", "check", "ingest") and not (where / "miki.json").is_file():
+    elif argv[0] in ("install", "new", "add", "drift", "sync", "check", "ingest") and not (where / "miki.json").is_file():
         print(f"{where} is not a wiki repo: it has no miki.json. miki init makes one.")
         return 2
-    elif argv[0] in ("install", "new", "add", "sync", "check", "ingest") and (
+    elif argv[0] in ("install", "new", "add", "drift", "sync", "check", "ingest") and (
             git(where, "rev-parse", "--show-toplevel").stdout.strip() != str(where) or not config(where)):
         print(f"{where} is not a wiki repo: it is not the top of a git repo. miki init makes one.")
         return 2
@@ -2455,6 +2536,8 @@ def main(argv: list[str]) -> int:
             print(f"{where} is not the top of a git repo. miki compares what a project has committed, from its top.")
             return 2
         return compare(where)
+    elif argv[0] == "drift":
+        return drift(where)
     elif argv[0] == "sync":
         sync(where)
     elif argv[0] == "check":

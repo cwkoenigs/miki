@@ -76,6 +76,8 @@ class Served(unittest.TestCase):
             "compared/alpha.json": json.dumps({"done": True, "verdicts": [
                 {"disagree": True, "topic": "Colour <b>", "why": "Red, then blue.", "a": {"file": "docs/a.md", "line": 5, "quote": "zebra is striped"}, "b": {"file": "gone.md", "line": 1, "quote": "zebra is plain"}},
                 {"disagree": False, "topic": "Not one", "why": "", "a": {}, "b": {}}]}),
+            "drift.json": json.dumps({"done": False, "found": [{"topic": "Paint <b>", "by": "most", "answers": 2, "drift": ["beta"], "excused": [], "sides": [
+                {"project": "alpha", "file": "docs/a.md", "line": 5, "decision": "Red <i>."}, {"project": "beta", "file": "gone.md", "line": 1, "decision": "Blue."}]}]}),
         }.items():  # fmt: skip
             (self.main / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.main / rel).write_text(text, encoding="utf-8")
@@ -137,6 +139,15 @@ class Served(unittest.TestCase):
         self.assertIn("The zebra is striped.", found)
         self.assertEqual(view.plain("- [a](b.md) **c** `d`"), "a c d")
         self.assertIn("&lt;script&gt;", self.get("/search?q=%3Cscript%3E")[0])
+
+    def test_where_the_projects_differ_is_a_page_when_they_were_compared(self):
+        self.assertIn('<a href="/drift">Drift (1)</a>', self.get("/")[0])
+        page = self.get("/drift")[0]
+        for said in ("Paint &lt;b&gt;", "Red &lt;i&gt;.", "<strong>beta</strong> against most projects", '<a href="/raw/alpha/docs/a.md">alpha, docs/a.md, line 5</a>', "did not finish"):
+            self.assertIn(said, page)
+        (self.main / "drift.json").write_text("{", encoding="utf-8")
+        self.get("/drift", 404)
+        self.assertNotIn("/drift", self.get("/")[0])
 
     def test_only_the_wiki_is_shown_and_only_to_this_machine(self):
         for path in ("/secret.md", "/miki.json", "/raw/../secret.md", "/raw/%2e%2e/secret.md", "/raw/alpha/docs/link.md", "/.git/config", "/raw/alpha/.x", "//etc/passwd",

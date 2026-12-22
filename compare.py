@@ -137,9 +137,44 @@ def pair(a: dict, b: dict) -> tuple:
     return tuple(sorted((side["file"], side["line"]) for side in (a, b)))
 
 
-class Check:
-    def __init__(self, reader: list[str], documents: list[dict], known: object) -> None:
+class Asking:
+    """Puts requests to the reader and counts them. drift.py asks the same way."""
+
+    def __init__(self, reader: list[str]) -> None:
         self.reader, self.calls, self.notes, self.done = reader, 0, [], True
+
+    def ask(self, request: str, rows: list) -> str:
+        """One request: text in, text out, in an empty folder. `{answer}` in the command is a file it writes."""
+        with tempfile.TemporaryDirectory(prefix="miki-reader-") as empty:
+            answer = Path(empty) / "answer"
+            command = [str(answer) if word == "{answer}" else word for word in self.reader]
+            try:
+                done = subprocess.run(command, input=request + json.dumps(rows, ensure_ascii=False), cwd=empty,
+                                      capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT)  # fmt: skip
+            except (OSError, subprocess.TimeoutExpired) as why:
+                raise ValueError("it took too long" if isinstance(why, subprocess.TimeoutExpired) else f"it did not start: {why}") from None
+            if done.returncode:
+                said = (done.stderr.strip() or done.stdout.strip()).splitlines()
+                raise ValueError(f"the reader failed: {said[-1][:200] if said else 'it gave no reason'}")
+            return answer.read_text(encoding="utf-8") if answer.is_file() else done.stdout
+
+    def each(self, what: str, groups: list[list], job, took) -> None:
+        """Run a step's requests a few at a time. One that fails costs that request, and the run is not done."""
+        self.calls += len(groups)
+        with ThreadPoolExecutor(WORKERS) as pool:
+            jobs = {pool.submit(job, group): group for group in groups}
+            for n, one in enumerate(as_completed(jobs), 1):
+                try:
+                    took(jobs[one], one.result())
+                except ValueError as why:
+                    self.done = False
+                    self.notes.append(f"{what}: one request of {len(groups)} was lost, as {why}")
+                print(f"{what}: {n} of {len(groups)}", file=sys.stderr, flush=True)
+
+
+class Check(Asking):
+    def __init__(self, reader: list[str], documents: list[dict], known: object) -> None:
+        super().__init__(reader)
         self.docs = {}
         for doc in documents:
             if len(doc["text"].encode()) > LIMIT:
@@ -179,34 +214,6 @@ class Check:
     def place(self, side: dict, files) -> dict | None:
         line = locate(self.docs[side["file"]]["text"], side["quote"]) if side["file"] in files else None
         return {"file": side["file"], "line": line, "quote": side["quote"]} if line else None
-
-    def ask(self, request: str, rows: list) -> str:
-        """One request: text in, text out, in an empty folder. `{answer}` in the command is a file it writes."""
-        with tempfile.TemporaryDirectory(prefix="miki-compare-") as empty:
-            answer = Path(empty) / "answer"
-            command = [str(answer) if word == "{answer}" else word for word in self.reader]
-            try:
-                done = subprocess.run(command, input=request + json.dumps(rows, ensure_ascii=False), cwd=empty,
-                                      capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT)  # fmt: skip
-            except (OSError, subprocess.TimeoutExpired) as why:
-                raise ValueError("it took too long" if isinstance(why, subprocess.TimeoutExpired) else f"it did not start: {why}") from None
-            if done.returncode:
-                said = (done.stderr.strip() or done.stdout.strip()).splitlines()
-                raise ValueError(f"the reader failed: {said[-1][:200] if said else 'it gave no reason'}")
-            return answer.read_text(encoding="utf-8") if answer.is_file() else done.stdout
-
-    def each(self, what: str, groups: list[list], job, took) -> None:
-        """Run a step's requests a few at a time. One that fails costs that request, and the run is not done."""
-        self.calls += len(groups)
-        with ThreadPoolExecutor(WORKERS) as pool:
-            jobs = {pool.submit(job, group): group for group in groups}
-            for n, one in enumerate(as_completed(jobs), 1):
-                try:
-                    took(jobs[one], one.result())
-                except ValueError as why:
-                    self.done = False
-                    self.notes.append(f"{what}: one request of {len(groups)} was lost, as {why}")
-                print(f"{what}: {n} of {len(groups)}", file=sys.stderr, flush=True)
 
     def read(self) -> None:
         lost = 0
