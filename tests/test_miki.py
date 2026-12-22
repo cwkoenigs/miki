@@ -1870,6 +1870,31 @@ class FourthReview(Reviewed):
         self.assertEqual(self.area.head(self.main), before)
         self.assertIn('"note": "mine"', config.read_text(encoding="utf-8"))
 
+    def test_new_again_changes_nothing(self):
+        self.area.start()
+        target = self.area.root / "empty"
+        ask = ("new", str(self.main), str(target), "plain", "Nothing yet.")
+        self.assertEqual(self.area.miki(*ask).returncode, 0)
+        (target / "mine.txt").write_text("Mine.\n", encoding="utf-8")
+        seen = [self.area.git(repo, "rev-parse", "HEAD") + self.area.git(repo, "status", "--porcelain") for repo in (self.main, target)]
+        calls = self.area.calls()
+        again = self.area.miki(*ask)
+        self.assertEqual(again.returncode, 0, again.stdout)
+        self.assertIn("Nothing was changed", again.stdout)
+        self.assertEqual(seen, [self.area.git(repo, "rev-parse", "HEAD") + self.area.git(repo, "status", "--porcelain") for repo in (self.main, target)])
+        self.assertEqual(self.area.calls(), calls)
+
+    def test_new_finishes_a_run_that_was_cut_short(self):
+        self.area.start()
+        target = self.area.root / "empty"
+        ask = ("new", str(self.main), str(target), "plain", "Nothing yet.")
+        self.area.miki(*ask)
+        self.area.git(target, "rm", "-q", "docs/status.md")
+        self.area.git(target, "commit", "-qm", "As if it had stopped here")
+        self.assertEqual(self.area.miki(*ask).returncode, 0)
+        self.assertIn("# Status", self.area.git(target, "show", "HEAD:docs/status.md"))
+        self.assertIn("Nothing was changed", self.area.miki(*ask).stdout)
+
     def test_new_and_index_agree(self):
         self.area.start()
         template = self.main / "templates" / "noisy"

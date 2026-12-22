@@ -42,6 +42,7 @@ Follow it.
 2. Run `miki new WIKI <folder> <type> "<the one line>"`. It takes about a second and starts no
    agent. It makes the repo from the wiki's `templates/<type>/`, starts git, writes the README,
    the home page, the log and the status page, and connects the repo to the wiki.
+   Run again for the same folder, it changes nothing, or finishes a run that was cut short.
 3. Tell the user the folder and what is in it. Do not add files the template did not make.
 
 A new type of project is a new folder in `WIKI/templates/`. Make one only when the user asks.
