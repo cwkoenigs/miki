@@ -8,7 +8,7 @@
     miki new MAIN PROJECT TYPE [PURPOSE]
                               make PROJECT, a new repo, from the template MAIN/templates/TYPE, or
                               with only its docs when TYPE is plain, and connect it as miki add
-                              does. No agent
+                              does. For a project it made before, it changes nothing. No agent
     miki add MAIN PROJECT     the wiki reads PROJECT's docs/; PROJECT's agent reads the wiki, and
                               says once, on the project's home page, what it is and what it uses.
                               With --by-pull-request, for a project that takes changes by pull
@@ -602,6 +602,15 @@ def new(main: Path, project: Path, kind: str, purpose: str) -> int:
     if apart(main, project):
         print(f"{project} {apart(main, project)}, so miki new made nothing: a project and its wiki are two repos side by side.")
         return 2
+    listed = config(main)["projects"].get(project.name)
+    if listed and (main / listed).resolve() == project.resolve() and (project / ".git").exists():  # made by an earlier run
+        lacks = [rel for rel in (POINTER, STATUS, "docs/log.md", "AGENTS.md", "CLAUDE.md") if blob(project, "HEAD", rel) is None]
+        if not lacks:
+            print(f"{project.name} is a project of {main.name} already. Nothing was changed.")
+            return 0
+        if POINTER not in lacks:  # that run was cut short: finish it. With its home page there, no agent is asked
+            print(f"{project.name} is a project of {main.name} already, without {', '.join(lacks)}: finishing it.")
+            return add(main, project)
     if project.exists() and (not project.is_dir() or any(project.iterdir())):
         print(f"{project} is there already. miki new makes a new repo; miki add connects one that exists.")
         return 2
