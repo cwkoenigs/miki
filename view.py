@@ -503,9 +503,8 @@ class View:
         out += [self.link(one, wiki.title(one), rel) for one in folders.pop("", [])]
         out.append("</ul>" + ("<h2>Folders</h2>" if folders else ""))
         for folder, inside in sorted(folders.items(), key=lambda pair: (pair[0] != "adr", not pair[1][0].startswith(f"{top}docs/"), pair[0].lower())):
-            words = {"adr": "Decisions", "notes": "Notes"}.get(folder, folder)
             links = "".join(self.link(one, wiki.title(one), rel) for one in inside)
-            out.append(f"<details{' open' if rel in inside else ''}><summary>{html.escape(words)} ({len(inside)})</summary><ul>{links}</ul></details>")
+            out.append(f"<details{' open' if rel in inside else ''}><summary>{html.escape(folder)} ({len(inside)})</summary><ul>{links}</ul></details>")
         return "".join(out)
 
     def whole(self, rel: str, title: str, body: str, name: str | None = None, asked: str = "", note: str = "") -> str:
