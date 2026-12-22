@@ -470,36 +470,42 @@ class View:
         return f'<li><a href="{address(rel)}"{now}>{html.escape(words)}</a></li>'
 
     def beside(self, rel: str, name: str | None) -> str:
-        """What is beside the page: in a project, its documents; anywhere else, the wiki's own pages."""
-        wiki, out = self.wiki, ["<ul>", f'<li><a href="/"{" aria-current=page" if rel == "wiki/index.md" else ""}>Home</a></li>']
+        """What is beside the page: in a project, that project and nothing else; anywhere else, the wiki."""
+        return self.of_project(rel, name) if name else self.of_wiki(rel)
+
+    def of_wiki(self, rel: str) -> str:
+        wiki = self.wiki
+        out = ["<ul>", f'<li><a href="/"{" aria-current=page" if rel == "wiki/index.md" else ""}>Home</a></li>']
         out += [self.link(one, words, rel) for one, words in (("wiki/status.md", "What is open"), ("wiki/decisions.md", "Decisions")) if wiki.is_file(one)]
-        out.append("</ul>")
-        if name:
-            files = wiki.files(f"raw/{name}")
-            readme, first = wiki.readme(name), []
-            if readme:
-                first.append((readme, "README" if "readme" in readme.lower() else wiki.title(readme)))
-            first += [(one, words) for one, words in ((f"raw/{name}/docs/wiki.md", "Docs home"), (f"raw/{name}/docs/status.md", "What is open here"),
-                                                      (f"wiki/projects/{name}.md", "What the wiki says")) if one != readme and wiki.is_file(one)]  # fmt: skip
-            out += [f"<h2>{html.escape(name)}</h2><ul>", *(self.link(one, words, rel) for one, words in first)]
-            compared = wiki.compared(name)
-            if compared:
-                now = " aria-current=page" if rel == f"compared/{name}" else ""
-                out.append(f'<li><a href="{address(f"compared/{name}")}"{now}>Disagreements <b>{len(compared[0])}</b></a></li>')
-            out.append("</ul>")
-            taken, folders = {one for one, _ in first}, {}
-            for one in files:
-                if one not in taken:
-                    folders.setdefault(posixpath.dirname(one)[len(f"raw/{name}") :].strip("/"), []).append(one)
-            for folder, inside in sorted(folders.items(), key=lambda pair: (not (pair[0] + "/").startswith("docs/"), pair[0].lower())):
-                shut = "" if rel in inside or folder in ("docs", "docs/adr") else " shut"
-                links = "".join(self.link(one, wiki.title(one), rel) for one in inside)
-                out.append(f"<details{'' if shut else ' open'}><summary>{html.escape(folder or 'top of the repo')} <b>{len(inside)}</b></summary><ul>{links}</ul></details>")
-        projects = "".join(f'<li><a href="{address(f"raw/{one}/")}"{" aria-current=true" if one == name else ""}>{html.escape(one)}</a></li>' for one in wiki.projects())
-        out.append(f"<h2>Projects</h2><ul>{projects}</ul>")
-        if not name:
-            topics = [one for one in wiki.files("wiki") if one.count("/") == 1 and one.endswith(".md") and one not in ("wiki/index.md", "wiki/status.md", "wiki/decisions.md")]
-            out.append("<h2>Topics</h2><ul>" + "".join(self.link(one, wiki.title(one), rel) for one in topics) + "</ul>" if topics else "")
+        out.append("</ul><h2>Projects</h2><ul>" + "".join(f'<li><a href="{address(f"raw/{one}/")}">{html.escape(one)}</a></li>' for one in wiki.projects()) + "</ul>")
+        topics = [one for one in wiki.files("wiki") if one.count("/") == 1 and one.endswith(".md") and one not in ("wiki/index.md", "wiki/status.md", "wiki/decisions.md")]
+        out.append("<h2>Topics</h2><ul>" + "".join(self.link(one, wiki.title(one), rel) for one in topics) + "</ul>" if topics else "")
+        return "".join(out)
+
+    def of_project(self, rel: str, name: str) -> str:
+        """The project's pages: the ones to start from, then those in no folder, then each folder, shut, with what
+        is in it set in. The folder of the page being read is open."""
+        wiki, top = self.wiki, f"raw/{name}/"
+        readme = wiki.readme(name)
+        first = [(readme, "README" if "readme" in readme.lower() else wiki.title(readme))] if readme else []
+        first += [(one, words) for one, words in ((f"{top}docs/wiki.md", "Docs index"), (f"{top}docs/status.md", "What is open"), (f"wiki/projects/{name}.md", "What the wiki says"))
+                  if one != readme and wiki.is_file(one)]  # fmt: skip
+        out = ['<a class="back" href="/">← All projects</a>', f'<p class="project">{html.escape(name)}</p><ul>', *(self.link(one, words, rel) for one, words in first)]
+        compared = wiki.compared(name)
+        if compared:
+            now = " aria-current=page" if rel == f"compared/{name}" else ""
+            out.append(f'<li><a href="{address(f"compared/{name}")}"{now}>Disagreements ({len(compared[0])})</a></li>')
+        taken, folders = {one for one, _ in first}, {}
+        for one in wiki.files(top.rstrip("/")):
+            if one not in taken and not one.startswith(f"{top}docs/adr/000"):  # 000 is the template, not a decision
+                folder = posixpath.dirname(one[len(top) :])
+                folders.setdefault("" if folder == "docs" else folder.removeprefix("docs/"), []).append(one)
+        out += [self.link(one, wiki.title(one), rel) for one in folders.pop("", [])]
+        out.append("</ul>" + ("<h2>Folders</h2>" if folders else ""))
+        for folder, inside in sorted(folders.items(), key=lambda pair: (pair[0] != "adr", not pair[1][0].startswith(f"{top}docs/"), pair[0].lower())):
+            words = {"adr": "Decisions", "notes": "Notes"}.get(folder, folder)
+            links = "".join(self.link(one, wiki.title(one), rel) for one in inside)
+            out.append(f"<details{' open' if rel in inside else ''}><summary>{html.escape(words)} ({len(inside)})</summary><ul>{links}</ul></details>")
         return "".join(out)
 
     def whole(self, rel: str, title: str, body: str, name: str | None = None, asked: str = "", note: str = "") -> str:

@@ -1,5 +1,6 @@
 # Log
 
+- 2026-12-22 — In `miki open`, the list beside a project holds that project only, with each folder shut and set in.
 - 2026-12-22 — `miki open` shows the wiki in the browser: each project opens on its README, with its documents beside it (ADR 020).
 - 2026-12-22 — `miki compare` finds where a project's documents disagree with each other, moved here from Team Knowledge (ADR 019).
 - 2026-12-16 — Protect drafts, verify the checked tree and resolve whole citations, after outside reviews seven through twelve (ADR 018).

@@ -101,10 +101,22 @@ class Served(unittest.TestCase):
         self.assertEqual(self.get("/raw/alpha/", 302)[1]["Location"], "/raw/alpha/README.md")
         page = self.get("/raw/alpha/README.md")[0]
         for part in ('<h1 id="alpha-barn">', '<a href="/raw/alpha/docs/a.md">Page A</a>', '<a href="/raw/alpha/docs/a.md#one">a</a>',
-                     'title="lib/x.py is not in the wiki">code</span>', '<img src="/raw/alpha/docs/p.png"', "What the wiki says", "Disagreements <b>1</b>"):  # fmt: skip
+                     'title="lib/x.py is not in the wiki">code</span>', '<img src="/raw/alpha/docs/p.png"', "What the wiki says", "Disagreements (1)"):  # fmt: skip
             self.assertIn(part, page)
         self.assertNotIn('href="/secret.md"', page)
         self.assertEqual(self.get("/raw/beta/", 302)[1]["Location"], "/raw/beta/docs/wiki.md")  # no README: its docs home
+
+    def test_beside_a_project_is_that_project_with_each_folder_set_in(self):
+        (self.main / "raw/alpha/docs/adr").mkdir()
+        (self.main / "raw/alpha/docs/adr/001-a.md").write_text("# First choice", encoding="utf-8")
+        (self.main / "raw/alpha/docs/adr/000-template.md").write_text("# NNN", encoding="utf-8")
+        beside = self.get("/raw/alpha/README.md")[0].split("<nav", 1)[1].split("</nav>", 1)[0]
+        self.assertIn("<details><summary>Decisions (1)</summary><ul>", beside)
+        self.assertNotIn("beta", beside)
+        self.assertNotIn("<summary>docs", beside)
+        self.assertIn('<li><a href="/raw/alpha/docs/a.md">Page A</a></li>', beside.split("<h2>Folders")[0])  # in docs/ itself: in no folder
+        self.assertIn("<details open><summary>Decisions (1)", self.get("/raw/alpha/docs/adr/001-a.md")[0])  # where the reader is
+        self.assertIn('<a href="/raw/beta/">beta</a>', self.get("/")[0])
 
     def test_a_source_the_wiki_names_is_a_link(self):
         self.assertIn('href="/raw/alpha/docs/a.md">raw/alpha/docs/a.md</a>)', self.get("/wiki/uv.md")[0])
