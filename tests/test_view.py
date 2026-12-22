@@ -111,11 +111,11 @@ class Served(unittest.TestCase):
         (self.main / "raw/alpha/docs/adr/001-a.md").write_text("# First choice", encoding="utf-8")
         (self.main / "raw/alpha/docs/adr/000-template.md").write_text("# NNN", encoding="utf-8")
         beside = self.get("/raw/alpha/README.md")[0].split("<nav", 1)[1].split("</nav>", 1)[0]
-        self.assertIn("<details><summary>Decisions (1)</summary><ul>", beside)
+        self.assertIn("<details><summary>adr (1)</summary><ul>", beside)
         self.assertNotIn("beta", beside)
         self.assertNotIn("<summary>docs", beside)
         self.assertIn('<li><a href="/raw/alpha/docs/a.md">Page A</a></li>', beside.split("<h2>Folders")[0])  # in docs/ itself: in no folder
-        self.assertIn("<details open><summary>Decisions (1)", self.get("/raw/alpha/docs/adr/001-a.md")[0])  # where the reader is
+        self.assertIn("<details open><summary>adr (1)", self.get("/raw/alpha/docs/adr/001-a.md")[0])  # where the reader is
         self.assertIn('<a href="/raw/beta/">beta</a>', self.get("/")[0])
 
     def test_a_source_the_wiki_names_is_a_link(self):

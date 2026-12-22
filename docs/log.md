@@ -1,5 +1,6 @@
 # Log
 
+- 2026-12-22 — The list beside a project calls each folder what the project calls it: `adr`, not "Decisions".
 - 2026-12-22 — In `miki open`, the list beside a project holds that project only, with each folder shut and set in.
 - 2026-12-22 — `miki open` shows the wiki in the browser: each project opens on its README, with its documents beside it (ADR 020).
 - 2026-12-22 — `miki compare` finds where a project's documents disagree with each other, moved here from Team Knowledge (ADR 019).
