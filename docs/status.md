@@ -15,5 +15,8 @@ These results cover sample projects. No connected projects were settled as part 
 
 ## Next
 
+- Run `make cases`, then `miki compare` on a connected project: with a real model it has not run yet.
+- `miki compare` with Cortex Code is not tested.
+- Decisions that drift between projects are not compared yet, only the documents of one.
 - Wikis connected before ADR 007 fail `miki index` until each project has a decision for each thing on `## Uses`. One `miki settle` in each project writes them.
 - `cortex exec` is refused on a personal account; test miki with Cortex Code on a work account.
