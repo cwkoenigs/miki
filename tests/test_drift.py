@@ -17,7 +17,7 @@ FAKE = f"{sys.executable} {TESTS / 'fake_drift_reader.py'}"
 
 
 def side(project: str, decision: str, standard: bool = False) -> dict:
-    return {"project": project, "file": f"{decision}.md", "line": 1, "quote": decision, "decision": decision, "standard": standard}
+    return {"project": project, "file": f"{decision}.md", "line": 1, "quote": decision, "decision": decision, "standard": standard, "question": "t"}
 
 
 class Settle(unittest.TestCase):
@@ -63,12 +63,42 @@ class Settle(unittest.TestCase):
         self.assertEqual((one["clear"], one["drift"]), (False, []))
 
 
+    def test_what_every_project_chose_is_agreed_whatever_one_of_them_chose_besides(self):
+        a, b, c = side("a", "x"), side("b", "x"), dict(side("b", "y"), quote="more")
+        verdicts = {drift.pair(a, b): {"answer": "same", "why": ""}, drift.pair(a, c): {"answer": "different", "why": ""},
+                    drift.pair(b, c): {"answer": "different", "why": ""}}  # fmt: skip
+        found = drift.settle("t", [a, b, c], verdicts, lambda *two: False)
+        self.assertEqual((found["answers"], found["drift"], len(found["sides"])), (1, [], 2))
+
+    def test_verdicts_that_contradict_each_other_do_not_count_as_agreement(self):
+        a, more, b, c = side("a", "x"), dict(side("a", "x"), quote="more"), side("b", "x"), dict(side("b", "y"), quote="besides")
+        verdicts = {drift.pair(*two): {"answer": answer, "why": ""} for two, answer in (
+            ((a, b), "same"), ((a, more), "same"), ((more, b), "different"), ((a, c), "different"), ((more, c), "different"))}  # fmt: skip
+        found = drift.settle("t", [a, more, b, c], verdicts, lambda *two: False)
+        self.assertEqual((found["clear"], found["answers"], found["drift"]), (False, 2, []))
+
+    def test_replies_that_agree_on_two_projects_count_though_they_point_to_other_records(self):
+        a, b, c = side("a", "x"), dict(side("a", "x"), quote="more"), side("b", "y")
+        one, two = drift.pair(a, c), drift.pair(b, c)
+        no, yes = {"answer": "unrelated", "why": ""}, {"answer": "different", "why": "so"}
+        replies = [{one: yes, two: no}, {one: no, two: yes}, {one: no, two: no}]
+        self.assertEqual(drift.agreed(replies, 3), {one: yes, two: yes})
+        self.assertEqual(drift.agreed(replies[1:], 3), {})
+
+    def test_answers_judged_unrelated_are_two_topics(self):
+        a, b, c, d = (dict(side(*two), question="Colour") for two in (("a", "x"), ("b", "x"), ("c", "y"), ("d", "y")))
+        verdicts = {drift.pair(a, b): {"answer": "same"}, drift.pair(c, d): {"answer": "same"}, drift.pair(a, c): {"answer": "unrelated"}}
+        self.assertEqual(drift.related([a, b, c, d], verdicts), [("Colour", [a, b]), ("Colour", [c, d])])
+
+
 class Command(unittest.TestCase):
     def setUp(self) -> None:
         self.area = Area(f"{sys.executable} {TESTS / 'fake_agent.py'}")
         self.addCleanup(self.area.close)
         self.reads = self.area.root / "reads.txt"
         assert self.area.miki("init", str(self.area.main)).returncode == 0
+        (self.area.main / "practices.md").write_text("# Practices\n\n## Questions\n\n- barn\n", encoding="utf-8")
+        self.area.commit(self.area.main, "Ask about the barn")
         for name, colour in (("one", "red"), ("two", "red"), ("three", "blue")):
             self.decide(name, 1, f"The barn is {colour} today.")
 
@@ -133,16 +163,31 @@ class Command(unittest.TestCase):
 
     def test_a_run_that_lost_a_request_is_not_a_pass(self):
         self.assertIn("nothing was written", self.drift(2, FAKE_FAIL_STEP="read"))
-        for step in ("group", "judge"):
-            with self.subTest(step):
-                self.assertIn("did not finish", self.drift(1, FAKE_FAIL_STEP=step))
+        self.assertIn("did not finish", self.drift(1, FAKE_FAIL_STEP="judge"))
         self.assertIn("three differs", self.drift(1))
 
     def test_a_close_call_is_settled_by_most_verdicts(self):
         self.assertIn("0 with drift", self.drift(0, FAKE_VERDICTS="ssd"))
 
+    def test_only_what_the_list_asks_is_compared_and_a_new_question_is_asked_of_every_record(self):
+        self.decide("one", 2, "The gate is open today.")
+        self.decide("two", 2, "The gate is shut today.")
+        self.assertNotIn("gate", self.drift(1))
+        page = self.area.main / "practices.md"
+        page.write_text(page.read_text(encoding="utf-8") + "- gate\n", encoding="utf-8")
+        self.area.commit(self.area.main, "Ask about the gate")
+        said = self.drift(1)
+        self.assertIn("Decided differently, with no team decision and no majority\n\ngate\n", said)
+        page.write_text("# Practices\n", encoding="utf-8")
+        self.assertIn("nothing to ask", self.drift(2))
+
+    def test_a_wiki_with_no_list_uses_the_one_miki_comes_with(self):
+        (self.area.main / "practices.md").unlink()
+        self.area.commit(self.area.main, "No list")
+        self.assertIn("0 with drift", self.drift(0))
+
     def test_verdicts_that_never_agree_are_not_a_pass(self):
-        self.assertIn("no clear answer", self.drift(1, FAKE_VERDICTS="sdu"))
+        self.assertIn("no clear verdict", self.drift(1, FAKE_VERDICTS="sdu"))
 
     def test_one_project_has_nothing_to_be_compared_with(self):
         with tempfile.TemporaryDirectory() as hold:

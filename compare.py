@@ -140,6 +140,8 @@ def pair(a: dict, b: dict) -> tuple:
 class Asking:
     """Puts requests to the reader and counts them. drift.py asks the same way."""
 
+    workers = WORKERS
+
     def __init__(self, reader: list[str]) -> None:
         self.reader, self.calls, self.notes, self.done = reader, 0, [], True
 
@@ -161,7 +163,7 @@ class Asking:
     def each(self, what: str, groups: list[list], job, took) -> None:
         """Run a step's requests a few at a time. One that fails costs that request, and the run is not done."""
         self.calls += len(groups)
-        with ThreadPoolExecutor(WORKERS) as pool:
+        with ThreadPoolExecutor(self.workers) as pool:
             jobs = {pool.submit(job, group): group for group in groups}
             for n, one in enumerate(as_completed(jobs), 1):
                 try:

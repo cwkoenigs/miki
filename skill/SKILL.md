@@ -170,6 +170,7 @@ the user, and run it again after.
 ## Drift
 
 Run `miki drift WIKI`, the folder `~/.miki` names. It finds where the projects decided the same question differently.
+The questions are in the wiki's `practices.md`: when the user names a practice that is not there, offer to add it.
 The first run can take many minutes; when no decision changed it asks nothing. It changes nothing in a project.
 
 1. Open the records of each question under Drift. The model can be wrong: say so when two choices do not differ.

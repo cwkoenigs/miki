@@ -27,8 +27,8 @@
                               What it found is kept in the wiki, so a second run asks only about what changed
     miki drift MAIN           find where the wiki's projects decided the same question differently, and which of
                               them drift: from a decision of the team's, or, where the team has none, from
-                              what more than half of at least three projects chose. A model reads the
-                              decisions and may change nothing. Kept in the wiki, so only what changed is read
+                              what more than half of at least three projects chose. The questions are
+                              the wiki's practices.md. A model reads and may change nothing. Kept in the wiki, so only what changed is read
     miki sync MAIN            bring each project's home page up to date, then copy its committed
                               docs/ and prose into raw/. No agent
     miki open [MAIN]          show the wiki in the browser, on this machine only: each project opens on its
@@ -112,6 +112,7 @@ FLAGS = "flags.jsonl"  # in the wiki repo: each thing the judge flagged in a pro
 SETTLED = {"uses": "under `## Uses`", "not used": f"under `## {NOT_USED}`", "tools": f"on the wiki's {TOOLS}", "itself": "the project itself"}
 HANDOFF = re.compile(r"(^|/)design[-_ ]handoff[^/]*/", re.IGNORECASE)  # a folder of what a design asked for, when it was handed over
 COMPARED = "compared"  # in the wiki repo: for each project, what its documents state and where two of them disagree
+PRACTICES = "practices.md"  # in the wiki repo, as the kit starts it: the questions every project has to settle, under `## Questions`
 DRIFT = "drift.json"  # in the wiki repo: what each project decided, and where two of them decided differently
 EXCEPT = re.compile(r"^\W*Exception to\W*:(.*)$", re.IGNORECASE | re.MULTILINE)  # in a decision: the team decision it departs from
 READERS = {  # how each agent answers one request with no tools: text in, text out. compare.py names the file for {answer}
@@ -480,7 +481,7 @@ def init(main: Path) -> None:
         if name not in waiting and put(main / name, text):
             wrote.append(name)
     starts_with = {"miki.json": json.dumps({"projects": {}, "ingested": {}}, indent=2) + "\n", "wiki/index.md": "# Wiki\n",
-                   "raw/docs/.keep": "", TOOLS: (KIT / TOOLS).read_text(encoding="utf-8"), EVIDENCE: (KIT / EVIDENCE).read_text(encoding="utf-8")}
+                   "raw/docs/.keep": "", TOOLS: (KIT / TOOLS).read_text(encoding="utf-8"), EVIDENCE: (KIT / EVIDENCE).read_text(encoding="utf-8"), PRACTICES: (KIT / PRACTICES).read_text(encoding="utf-8")}
     for name, text in starts_with.items():  # the team's own from then on: written only when missing
         if not (main / name).exists():
             put(main / name, text)
@@ -2427,6 +2428,14 @@ def drift(main: Path) -> int:
     if len({doc["project"] for doc in records}) < 2:
         print("Fewer than two projects have recorded a decision, so there is nothing to compare.")
         return 2
+    page = guard(main / PRACTICES)
+    asked = under((page if page.is_file() else KIT / PRACTICES).read_text(encoding="utf-8"), "questions")
+    # What the team decided is a question of its own, so a team decision is asked about whether the list has it or not.
+    asked += [f"What this team decision settles: {title}" for doc in records if doc["standard"] and doc["status"] == "current"
+              for title in [next((line.lstrip("# ").strip() for line in doc["text"].splitlines() if line.startswith("# ")), "")] if title]  # fmt: skip
+    if not asked:
+        print(f"{page} has no line under `## Questions`, so there is nothing to ask.")
+        return 2
     command = reader()
     if command is None:
         print(NO_READER)
@@ -2438,7 +2447,7 @@ def drift(main: Path) -> int:
         except ValueError:
             print(f"{kept} could not be read, so every decision is read again.", file=sys.stderr)
     done = subprocess.run([sys.executable, str(KIT / "drift.py")], stdout=subprocess.PIPE, text=True, encoding="utf-8",
-                          input=json.dumps({"reader": command, "known": known, "documents": records}))  # fmt: skip
+                          input=json.dumps({"reader": command, "known": known, "questions": list(dict.fromkeys(asked)), "documents": records}))  # fmt: skip
     if done.returncode or not done.stdout.strip():
         print("The projects were not compared, and nothing was written.")
         return 2
@@ -2455,13 +2464,13 @@ def drift(main: Path) -> int:
             print(f"{one['topic']}" + (f": {', '.join(one['drift'])} {'differs' if len(one['drift']) == 1 else 'differ'} {against}" if one["drift"] else ""))
             print("".join(f"   {n}) {side['project']}/{side['file']}:{side['line']}: {side['decision']}\n" for side in one["sides"] for n in [side["answer"]]))
     if alike:
-        print("Most projects agree, and the team has not decided it: " + "; ".join(one["topic"] for one in alike) + ".")
+        print("Most projects agree, and the team has not decided it: " + "; ".join(dict.fromkeys(one["topic"] for one in alike)) + ".")
     for note in [*answer["notes"], *([f"no decision recorded: {', '.join(without)}"] if without else [])]:
         print(f"Note: {note}.")
     put(kept, json.dumps(answer["record"], indent=1, ensure_ascii=False) + "\n")
     commit_connection(main, "Compare what the projects decided", DRIFT)
     finished = answer["record"]["done"]
-    print(f"{answer['decisions']} decisions in {len({doc['project'] for doc in records})} projects, {len(topics)} question{'s' if len(topics) != 1 else ''} more than one answered: "
+    print(f"{answer['decisions']} of {len(records)} decision records answer one of {len(asked)} questions. {len(topics)} question{'s' if len(topics) != 1 else ''} more than one project answered: "
           f"{len(drifts)} with drift, {len(differ)} decided differently" + ("" if finished else ". The run did not finish: run it again") + ". "
           + (f"{answer['calls']} requests to the reader." if answer["calls"] else "Nothing changed since the last run, so nothing was asked."))  # fmt: skip
     if drifts:

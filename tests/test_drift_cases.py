@@ -38,7 +38,7 @@ class Cases(unittest.TestCase):
             kept = top / "wiki/drift.json"
             return case, done, json.loads(kept.read_text(encoding="utf-8")) if kept.is_file() else {"done": False, "found": []}
 
-        with ThreadPoolExecutor(6) as pool:
+        with ThreadPoolExecutor(len(CASES)) as pool:
             results = list(pool.map(run, enumerate(CASES)))
         for case, done, kept in results:
             named = sorted({name for one in kept["found"] for name in one["drift"]})
@@ -46,6 +46,8 @@ class Cases(unittest.TestCase):
             with self.subTest(case["name"]):
                 self.assertTrue(kept["done"], done.stdout + done.stderr)
                 self.assertEqual(named, case["drift"], done.stdout + done.stderr)
+                if case.get("differ"):
+                    self.assertTrue(any(one["answers"] > 1 for one in kept["found"]), done.stdout + done.stderr)
 
 
 if __name__ == "__main__":

@@ -62,7 +62,7 @@ miki
 ├── init MAIN                        make the wiki repo
 │   ├── git init
 │   ├── put                          AGENTS.md from rules.md, CLAUDE.md, miki.json,
-│   │                                wiki/index.md, raw/docs/, tools.md, evidence.md
+│   │                                wiki/index.md, raw/docs/, tools.md, evidence.md, practices.md
 │   ├── copy                         templates/, the kit's five types, when the wiki has none
 │   └── commit                       "Start the wiki"
 ├── install MAIN [JUDGE]             set one machine up
@@ -129,12 +129,12 @@ miki
 │   ├── print                        each pair of places, word for word
 │   └── put, commit                  compared/<project>.json in the wiki, when it lists the project
 ├── drift MAIN                       where the projects decided the same question differently
+│   ├── under                        the questions: practices.md, and each decision of the team's
 │   ├── decided                      each project's decisions at HEAD: status, exceptions, which are the team's
 │   ├── reader                       as under compare
 │   ├── drift.py                     a program of its own; nothing changed, nothing asked
-│   │   ├── read          `agent`    what each new record chose, in words that plain code looks up
-│   │   ├── group         `agent`    the choices that answer the same question, in one request
-│   │   ├── judge         `agent`    each new pair from two projects, three times: the majority decides
+│   │   ├── read          `agent`    which questions each new record answers, in words that plain code looks up
+│   │   ├── judge         `agent`    all answers to a question side by side, three times: the majority decides
 │   │   └── settle                   who drifts: from the team's decision, or from most of three or more
 │   ├── print                        each question, with every project's answer and its place
 │   └── put, commit                  drift.json in the wiki
@@ -202,6 +202,7 @@ my-wiki/
 ├── miki.json            the projects, what the last ingest read, what stays open
 ├── tools.md             everyday tools no project is asked about
 ├── evidence.md          lines that show a thing is used, for certain
+├── practices.md         the questions every project has to settle, asked by miki drift
 ├── findings.jsonl       each finding, and whether the repair fixed it
 ├── flags.jsonl          each thing the check flagged, and how it was settled
 ├── drift.json           what each project decided, and where two of them differ
@@ -350,7 +351,7 @@ out   {"findings": [{"topic", "why", "a": {"file", "line", "quote"}, "b": {...}}
 `drift.py` keeps the same contract across projects, and asks the reader through the same code:
 
 ```text
-in    {"reader", "known", "documents": [{"project", "file", "status", "text", "standard": true for the team's, "except": [files]}]}
+in    {"reader", "known", "questions": [...], "documents": [{"project", "file", "status", "text", "standard": true for the team's, "except": [files]}]}
 out   {"topics": [{"topic", "by": "standard", "most" or null, "drift": [projects], "excused", "sides"}], "notes", "calls", "record"}
 ```
 
@@ -361,6 +362,7 @@ out   {"topics": [{"topic", "by": "standard", "most" or null, "drift": [projects
 ├── miki.json                projects (name and folder), what was ingested, what stays open
 ├── templates/<type>/        what `miki new` copies: dot-x, __package__, {{name}}, {{package}}, {{purpose}}, {{date}}
 ├── tools.md                 ## Tools: everyday names no project is asked about
+├── practices.md             ## Questions: one line for each thing every project has to settle
 ├── evidence.md              ## Evidence: - Name — `a piece of code`, `another`
 ├── raw/<project>/           a read-only copy of each project's committed docs
 ├── wiki/                    the pages

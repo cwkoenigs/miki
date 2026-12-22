@@ -20,5 +20,6 @@
   {"name": "different kinds of thing need different answers", "drift": [], "projects": {
     "billing": "# 1. The web app is written in TypeScript\n\n## Status\n\naccepted\n\n## Decision\n\nThe screens the office uses in the browser are written in TypeScript with React.\n",
     "churn": "# 2. The model is written in Python\n\n## Status\n\naccepted\n\n## Decision\n\nThe model's training and scoring jobs are written in Python, as the libraries are there.\n",
-    "shop": "# 5. The phone app is written in Swift\n\n## Status\n\naccepted\n\n## Decision\n\nThe iPhone app is written in Swift with SwiftUI.\n"}}
+    "shop": "# 5. The phone app is written in Swift\n\n## Status\n\naccepted\n\n## Decision\n\nThe iPhone app is written in Swift with SwiftUI.\n"}},
+  {"name": "two projects that differ, each speaking only of itself", "drift": [], "differ": true, "projects": {"billing": "# 1. One branch\n\n## Status\n\naccepted\n\n## Decision\n\n`main` is the only branch, and it is Billing's production.\n", "shop": "# 2. Releases\n\n## Status\n\naccepted\n\n## Decision\n\nAfter the tests pass, a job moves Shop's `dev` and `main` forward together. `main` goes to the shop's site.\n"}}
 ]
