@@ -91,6 +91,15 @@ class Settle(unittest.TestCase):
         self.assertEqual(drift.related([a, b, c, d], verdicts), [("Colour", [a, b]), ("Colour", [c, d])])
 
 
+class Practices(unittest.TestCase):
+    def test_each_question_asks_one_thing(self):
+        """Asked where secrets are kept and how they are handed over, one run answered the first and missed the second."""
+        page = Path(drift.__file__).with_name("practices.md").read_text(encoding="utf-8")
+        questions = [line[2:] for line in page.split("## Questions")[1].splitlines() if line.startswith("- ")]
+        self.assertGreater(len(questions), 10)
+        self.assertEqual([one for one in questions if ", " in one or ":" in one], [])
+
+
 class Command(unittest.TestCase):
     def setUp(self) -> None:
         self.area = Area(f"{sys.executable} {TESTS / 'fake_agent.py'}")

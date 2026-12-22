@@ -42,6 +42,9 @@ In the first version the model found the shared questions itself. On five real p
 difference one run found, the next two missed, and asking three times over did not mend it. A list asks every record
 the same thing every time. Its cost is that a practice nobody put on the list is not compared.
 
+Each question asks one thing. Asked where secrets are kept and how they are handed over, one run answered the first
+half, found the projects alike and passed over the second.
+
 The majority is counted for two projects as well as for two answers. Replies that all said two projects differ pointed
 to different records for it, and counting by record alone lost what they agreed on. Two runs from nothing still differ
 at the edges: a finding is a reason to open the two decisions, not a ruling.
