@@ -105,6 +105,7 @@ NAME_ENDS = r" [\u2013\u2014-] |[:,(]"  # where the name on a line of a list end
 SHOWN = 5  # how many things the judge found are printed at once, strongest first
 FLAGS = "flags.jsonl"  # in the wiki repo: each thing the judge flagged in a project, and how it was settled
 SETTLED = {"uses": "under `## Uses`", "not used": f"under `## {NOT_USED}`", "tools": f"on the wiki's {TOOLS}", "itself": "the project itself"}
+HANDOFF = re.compile(r"(^|/)design[-_ ]handoff[^/]*/", re.IGNORECASE)  # a folder of what a design asked for, when it was handed over
 COMPARED = "compared"  # in the wiki repo: for each project, what its documents state and where two of them disagree
 READERS = {  # how each agent answers one request with no tools: text in, text out. compare.py names the file for {answer}
     "claude": ["claude", "-p", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
@@ -2314,7 +2315,8 @@ def reader() -> list[str] | None:
 
 def documents(heads: dict[str, bytes]) -> list[dict]:
     """A project's prose, as compare.py reads it. Plain code says what it can: a decision's status, that a log
-    is a record of its day, and that the list of pages on the home page is a copy."""
+    is a record of its day and a design handoff of what was asked for then, and that the list of pages on the
+    home page is a copy."""
     found = []
     for rel in sorted(heads, key=lambda rel: (rel != "README.md", rel)):
         if not rel.endswith(PROSE) or rel == TEMPLATE:
@@ -2325,6 +2327,8 @@ def documents(heads: dict[str, bytes]) -> list[dict]:
             status = {"accepted": "current", "proposed": "draft", "superseded": "superseded", "rejected": "superseded"}.get(said)
         elif rel == "docs/log.md" or rel.rsplit("/", 1)[-1].lower() == "changelog.md":
             role, status = "log", "historical"
+        elif HANDOFF.search(rel):
+            role, status = "design handoff", "historical"
         elif rel == "README.md":
             role = "README"
         elif rel == POINTER:

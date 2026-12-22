@@ -110,6 +110,16 @@ class Compare(unittest.TestCase):
         self.area.commit(self.alpha, "Only a log says blue")
         self.assertIn("no disagreement found", self.compare(0))
 
+    def test_a_design_handoff_is_a_record_and_another_design_page_is_not(self):
+        (self.alpha / "docs/guide.md").unlink()
+        self.write("design/design_handoff_barn_v2/README.md", "# Handoff\n\nThe barn is blue today.\n")
+        self.write("docs/Design-Handoff/barn.md", "# Handoff\n\nThe barn is blue today.\n")
+        self.area.commit(self.alpha, "Only the handoffs say blue")
+        self.assertIn("no disagreement found", self.compare(0))
+        self.write("design/barn.md", "# Barn\n\nThe barn is blue today.\n")
+        self.area.commit(self.alpha, "A design page says blue")
+        self.assertIn("design/barn.md:3", self.compare(1))
+
     def test_the_majority_of_verdicts_decides(self):
         self.write("docs/guide.md", "# Guide\n\nHere the barn is blue today.\n")
         self.area.commit(self.alpha, "Plain words")
