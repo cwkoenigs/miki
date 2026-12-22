@@ -2247,7 +2247,10 @@ def ingest_in(main: Path, folder: Path, rules_text: str) -> int:
             source = plain(source_text((folder / f).read_bytes()))
             stated[f] = sorted({*stated.get(f, []), *(w for w in words if states(w, source))})
     data["ingested"], data["open"], data["stated"] = digest(folder), [f for f in after if not left_out(f)], stated  # a source left out is read again only when it changes
-    print(f"{len(after)} finding(s) left open" + (": " + "; ".join(after) if after else "."))
+    unsettled = [f for f in after if not left_out(f)]
+    print(f"{len(unsettled)} finding(s) left open" + (": " + "; ".join(unsettled) if unsettled else "."))
+    if len(after) > len(unsettled):  # the agent chose what to leave out: a count is enough here
+        print(f"{len(after) - len(unsettled)} source file(s) state more than the wiki does, left out by the rules. {LOG} names them.")
     put(folder / "miki.json", json.dumps(data, indent=2) + "\n")
     names = sorted({f.split("/")[1] for f in waiting})
     try:

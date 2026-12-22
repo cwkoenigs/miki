@@ -2684,6 +2684,14 @@ class EighthReview(Reviewed):
         page.write_text("# Wiki\n\n- Team. (raw/docs/team.md)\n", encoding="utf-8")
         self.assertIn("which the wiki stated before and does not now", self.area.miki("check", str(self.main)).stdout)
 
+    def test_an_ingest_counts_what_was_left_out_and_does_not_list_it(self):
+        self.area.miki("init", str(self.main))
+        (self.main / "raw/docs/team.md").write_text("Q-42 is open.\n", encoding="utf-8")
+        said = self.ingest(MIKI_AGENT="true").stdout
+        self.assertIn("0 finding(s) left open.\n1 source file(s) state more than the wiki does, left out by the rules. findings.jsonl names them.\n", said)
+        self.assertNotIn("Q-42", said)
+        self.assertEqual(self.area.log()[-1]["files"], ["raw/docs/team.md"])
+
     def test_a_link_destination_does_not_count_as_stating_a_source_fact(self):
         self.area.miki("init", str(self.main))
         (self.main / "raw/docs/team.md").write_text("Q-42 is open.\n", encoding="utf-8")
