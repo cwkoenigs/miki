@@ -119,6 +119,15 @@ miki
 │   ├── judged, undecided            again: how each was settled, what is left open
 │   ├── refuse                       an agent that changed any other file
 │   └── commit                       "Settle what the check flagged", unless it is the project's to make
+├── compare PROJECT                  where its documents disagree with each other
+│   ├── committed, documents         its prose at HEAD, with what plain code knows: a decision's status, a log
+│   ├── reader                       the command that answers with no tools
+│   ├── compare.py                   a program of its own; nothing changed, nothing asked
+│   │   ├── read          `agent`    what each new document states, in words that plain code looks up
+│   │   ├── compare       `agent`    the statements in force, three times over; the decisions alone, three more
+│   │   └── judge         `agent`    each new pair, three times: the majority decides
+│   ├── print                        each pair of places, word for word
+│   └── put, commit                  compared/<project>.json in the wiki, when it lists the project
 ├── sync MAIN                        copy each project into the wiki
 │   ├── for each project
 │   │   ├── skip                     a branch with no docs/wiki.md
@@ -177,6 +186,7 @@ my-wiki/
 ├── evidence.md          lines that show a thing is used, for certain
 ├── findings.jsonl       each finding, and whether the repair fixed it
 ├── flags.jsonl          each thing the check flagged, and how it was settled
+├── compared/            for each project, what its documents state and where two disagree
 ├── templates/           one folder for each type of new project, the kit's five to start
 ├── raw/                 read-only copies: written by miki, never edited
 │   ├── <project>/       a project's committed docs/ and prose
@@ -226,7 +236,7 @@ judge-out/<name>/all/
 
 ## The contract
 
-The idea has four parts. They meet at files and at two small programs, never by one part's code calling
+The idea has four parts. They meet at files and at three small programs, never by one part's code calling
 another's. A part can be swapped for anything that keeps its side of the line it sits on.
 
 ```text
@@ -306,7 +316,19 @@ out   exit 0, and the file the request was about is there
 - **No agent starts over a person's work:** a record file with changes not committed, and it waits.
 - **miki trusts none of it:** what the agent wrote is checked by plain code, or by the judge, before a commit.
 
-### 4. The wiki repo: what miki keeps and people read
+### 4. The comparison: documents in, disagreements out
+
+```text
+in    {"reader": [a command], "known": <the last record or null>, "documents": [{"file", "role", "status", "text"}]}
+out   {"findings": [{"topic", "why", "a": {"file", "line", "quote"}, "b": {...}}], "notes", "calls", "record"}
+```
+
+- **compare.py knows nothing of miki,** and miki nothing of how it compares. `record` is handed back as `known`.
+- **The reader** gets a request on stdin and prints its answer. It has no tools, and starts in an empty folder.
+- **It flags and never writes.** A finding is two places in the project's own words. The project settles it.
+- **A run that lost a request is not a pass:** what was read is kept, and the next run asks for the rest.
+
+### 5. The wiki repo: what miki keeps and people read
 
 ```text
 <wiki>/
@@ -316,6 +338,7 @@ out   exit 0, and the file the request was about is there
 ├── evidence.md              ## Evidence: - Name — `a piece of code`, `another`
 ├── raw/<project>/           a read-only copy of each project's committed docs
 ├── wiki/                    the pages
+├── compared/<project>.json  compare.py's record
 ├── flags.jsonl              the judge's record
 └── findings.jsonl           each wrong page, and whether the repair fixed it
 ```

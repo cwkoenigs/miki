@@ -6,8 +6,8 @@ record into one wiki. Why it is built as it is: the decisions below.
 
 ## Uses
 
-- Claude Code — the agent miki starts at home, one request at a time (`docs/adr/008`)
-- Cortex Code — the agent miki starts at work (`docs/adr/008`)
+- Claude Code — the agent miki starts at home, one request at a time (`docs/adr/008`), and what reads for `miki compare` (`docs/adr/019`)
+- Cortex Code — the agent miki starts at work (`docs/adr/008`), and what reads for `miki compare` there (`docs/adr/019`)
 - ModernBERT — the judge: a fine-tune that says whether a line uses a thing or only names it (`docs/adr/005`)
 
 ## Not used
@@ -57,6 +57,7 @@ Every file in `docs/`, written by `miki index`. Do not edit this list.
 - [16. Agents work in a checkout of their own](adr/016-agents-work-in-a-checkout-of-their-own.md) — accepted
 - [17. What lands is what was checked](adr/017-what-lands-is-what-was-checked.md) — accepted
 - [18. Check the source and destination before writing](adr/018-bug-check-before-writing.md) — accepted
+- [19. A project's documents are compared with each other](adr/019-a-projects-documents-are-compared.md) — accepted
 
 ### notes
 

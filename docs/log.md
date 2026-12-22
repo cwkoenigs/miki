@@ -1,5 +1,6 @@
 # Log
 
+- 2026-12-22 — `miki compare` finds where a project's documents disagree with each other, moved here from Team Knowledge (ADR 019).
 - 2026-12-16 — Protect drafts, verify the checked tree and resolve whole citations, after outside reviews seven through twelve (ADR 018).
 - 2026-12-16 — What lands is exactly what was checked, and nothing outside miki's checkout is undone, after a sixth outside review (ADR 017).
 - 2026-12-15 — Agents work in a checkout of their own, after a fifth outside review (ADR 016).

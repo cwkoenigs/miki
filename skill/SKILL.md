@@ -1,6 +1,6 @@
 ---
 name: miki
-description: "Create, connect, reorganize and keep up a project with miki, the one tool for a repo's docs and the team wiki. Use when the user wants to start a new repo or project, set a project up, connect a repo to the wiki, clean up or reorganize a repo's docs, asks what is next, where things were left off or what is open, wants a handoff, wants a repo checked before a push, or wants the wiki updated. Triggers: miki, check before I push, check the uses list, new repo, new project, start a project, set up this repo, connect to the wiki, reorganize the docs, tidy this repo, clean up the docs, what's next, where did we leave off, what is open, anything left, hand this off, update the wiki, ingest."
+description: "Create, connect, reorganize and keep up a project with miki, the one tool for a repo's docs and the team wiki. Use when the user wants to start a new repo or project, set a project up, connect a repo to the wiki, clean up or reorganize a repo's docs, asks what is next, where things were left off or what is open, wants a handoff, wants a repo checked before a push, or wants the wiki updated. Triggers: miki, check before I push, check the uses list, do my docs agree, contradictions in the docs, new repo, new project, start a project, set up this repo, connect to the wiki, reorganize the docs, tidy this repo, clean up the docs, what's next, where did we leave off, what is open, anything left, hand this off, update the wiki, ingest."
 user-invocable: true
 ---
 
@@ -29,6 +29,7 @@ Follow it.
 | A repo's docs cleaned up, reorganized, or brought into the layout | Reorganize |
 | What is next, where things were left off, what is open, a handoff | Status |
 | The repo checked before a push, or its Uses list checked against the code | Check |
+| A repo's docs checked against each other, for places that disagree | Compare |
 | The wiki brought up to date | Update the wiki |
 
 ## New
@@ -148,6 +149,22 @@ Run it before a push, and whenever the user asks whether the repo's docs are in 
 
 When it says no judge is installed, the rest of the check still ran. Tell the user: the judge is
 set up with `miki install WIKI <the judge's folder>`.
+
+## Compare
+
+Run `miki compare .` It finds where the repo's committed documents disagree with each other. The first
+run on a repo asks a model several times and can take some minutes; when nothing changed it asks nothing.
+It prints each pair of places with the words of both, and changes nothing in the repo.
+
+1. Open both places and read around them. The model can be wrong: tell the user when a pair does not
+   disagree, and change nothing for it.
+2. Settle a real one in the repo. When one document is wrong, correct it from the code or from the
+   decision that holds. When a later decision replaced an earlier one, mark the earlier one
+   `superseded` and add `Supersedes:` to the later one. When you cannot tell which is right, ask the user.
+3. Commit, and run it again: it reads only what changed.
+
+When it says the run did not finish, no answer is a pass. Read the reason it gives, such as a sign-in, tell
+the user, and run it again after.
 
 ## Update the wiki
 

@@ -22,6 +22,9 @@
     miki settle PROJECT       have PROJECT's own agent settle what the judge flagged, in one call:
                               each thing goes under `## Uses` or `## Not used` with its reason, by the
                               rules in settle.md, and what it cannot tell goes on the status page
+    miki compare PROJECT      find where PROJECT's committed documents disagree with each other, and print
+                              both places, word for word. A model reads them and may change nothing.
+                              What it found is kept in the wiki, so a second run asks only about what changed
     miki sync MAIN            bring each project's home page up to date, then copy its committed
                               docs/ and prose into raw/. No agent
     miki check MAIN           compare the wiki with its sources, and print what does not match. No agent
@@ -99,6 +102,13 @@ NAME_ENDS = r" [\u2013\u2014-] |[:,(]"  # where the name on a line of a list end
 SHOWN = 5  # how many things the judge found are printed at once, strongest first
 FLAGS = "flags.jsonl"  # in the wiki repo: each thing the judge flagged in a project, and how it was settled
 SETTLED = {"uses": "under `## Uses`", "not used": f"under `## {NOT_USED}`", "tools": f"on the wiki's {TOOLS}", "itself": "the project itself"}
+COMPARED = "compared"  # in the wiki repo: for each project, what its documents state and where two of them disagree
+READERS = {  # how each agent answers one request with no tools: text in, text out. compare.py names the file for {answer}
+    "claude": ["claude", "-p", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
+               "--no-session-persistence", "--model", "sonnet", "--output-format", "text"],
+    "cortex": ["cortex", "exec", "--private", "--mode", "code", "--no-mcp", "--max-turns", "1", "--blocked",
+               "Bash,Read,Write,Edit,Glob,Grep", "--model", "claude-sonnet-5-5", "--file", "-", "-o", "{answer}"],
+}  # fmt: skip
 TOKEN = re.compile(r"[a-z0-9][a-z0-9.\-/'&+]*[a-z0-9+]|[a-z0-9]")  # a word, as the judge's training read one
 LOCKS = {"uv.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "cargo.lock", "pixi.lock", "bun.lockb", "pdm.lock"}
 NOT_CODE = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", "site-packages", "vendor", ".next"}
@@ -2287,9 +2297,91 @@ def project_check(where: Path, log: bool = True) -> tuple[list[str], str]:
     return [*found, *shown(rated, how)], why
 
 
+def reader() -> list[str] | None:
+    """The command that answers a request with no tools. MIKI_READER picks it, `claude` or `cortex` by name or
+    any other command, and then MIKI_AGENT when it names one of the two. A command of the person's own in
+    MIKI_AGENT is never passed over for another: that could send a project's documents somewhere they did not choose."""
+    said = os.environ.get("MIKI_READER", "").strip() or os.environ.get("MIKI_AGENT", "").strip()
+    if said in READERS:
+        return READERS[said]
+    if said:
+        return shlex.split(said) if os.environ.get("MIKI_READER", "").strip() else None
+    return next((command for name, command in READERS.items() if shutil.which(name)), None)
+
+
+def documents(heads: dict[str, bytes]) -> list[dict]:
+    """A project's prose, as compare.py reads it. Plain code says what it can: a decision's status, that a log
+    is a record of its day, and that the list of pages on the home page is a copy."""
+    found = []
+    for rel in sorted(heads, key=lambda rel: (rel != "README.md", rel)):
+        if not rel.endswith(PROSE) or rel == TEMPLATE:
+            continue
+        text, role, status = heads[rel].decode("utf-8", errors="replace"), "document", None
+        if decision_file(rel):
+            role, said = "decision", status_of(text.splitlines())
+            status = {"accepted": "current", "proposed": "draft", "superseded": "superseded", "rejected": "superseded"}.get(said)
+        elif rel == "docs/log.md" or rel.rsplit("/", 1)[-1].lower() == "changelog.md":
+            role, status = "log", "historical"
+        elif rel == "README.md":
+            role = "README"
+        elif rel == POINTER:
+            role = "home page"
+            if PAGES[0] in text and PAGES[1] in text:
+                text = text[: text.index(PAGES[0])] + text[text.index(PAGES[1]) + len(PAGES[1]) :]
+        found.append({"file": rel, "role": role, "status": status, "text": text})
+    return found
+
+
+def compare(project: Path) -> int:
+    """Have compare.py, a program of its own, find where a project's committed documents disagree, and print
+    each pair of places. It flags and never writes: the answer is the project's to make. In a project the wiki
+    lists, what was read and judged is committed to the wiki, so nobody pays for it twice."""
+    heads = committed(project)
+    asked = documents(heads or {})
+    if not asked:
+        print(f"{project.name} has no committed documents to compare.")
+        return 2
+    command = reader()
+    if command is None:
+        print("There is no reader to ask: this machine has neither `claude` nor `cortex`. When MIKI_AGENT names a command "
+              "of your own, name the one that reads in MIKI_READER: it gets the request on stdin and prints the answer.")
+        return 2
+    wiki, known = wiki_of(project), None
+    kept = wiki / COMPARED / f"{project.name}.json" if wiki else None
+    if kept and guard(kept).is_file():
+        try:
+            known = json.loads(kept.read_text(encoding="utf-8"))
+        except ValueError:
+            print(f"{kept} could not be read, so every document is read again.", file=sys.stderr)
+    done = subprocess.run([sys.executable, str(KIT / "compare.py")], stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                          input=json.dumps({"reader": command, "known": known, "documents": asked}))  # fmt: skip
+    if done.returncode or not done.stdout.strip():
+        print(f"{project.name}: the documents were not compared, and nothing was written.")
+        return 2
+    answer = json.loads(done.stdout.strip().splitlines()[-1])
+    for n, one in enumerate(answer["findings"], 1):
+        print(f"{n}) {one['topic']}: {one['why']}")
+        print("".join(f"   {side['file']}:{side['line']}: \"{side['quote']}\"\n" for side in (one["a"], one["b"])), end="")
+    for note in answer["notes"]:
+        print(f"Note: {note}.")
+    if any(rel in heads or rel.endswith(PROSE) for rel in dirty(project)):
+        print("Note: only what is committed was read, and there are documents with changes not committed.")
+    if kept:
+        put(kept, json.dumps(answer["record"], indent=1, ensure_ascii=False) + "\n")
+        commit_connection(wiki, f"Compare the documents of {project.name}", f"{COMPARED}/{kept.name}")
+    finished, found = answer["record"]["done"], len(answer["findings"])
+    print(f"{project.name}: {len(answer['record']['read'])} of {len(asked)} documents compared, "
+          + (f"{found} disagreement{'s' if found != 1 else ''} found" if found else "no disagreement found")
+          + ("" if finished else ", but the run did not finish: run it again") + ". "
+          + (f"{answer['calls']} requests to the reader." if answer["calls"] else "Nothing changed since the last run, so nothing was asked."))
+    if found:
+        print("Settle each one in the project: correct the document that is wrong, or mark the decision that was replaced as superseded.")
+    return 1 if found or not finished else 0
+
+
 def main(argv: list[str]) -> int:
     flags, argv = [a for a in argv if a.startswith("--")], [a for a in argv if not a.startswith("--")]
-    if len(argv) < 2 or flags not in ([], ["--by-pull-request"]) or (flags and argv[0] != "add") or argv[0] not in ("init", "install", "new", "add", "index", "settle", "sync", "check", "ingest") or (argv[0] in ("new", "add") and len(argv) < 3):
+    if len(argv) < 2 or flags not in ([], ["--by-pull-request"]) or (flags and argv[0] != "add") or argv[0] not in ("init", "install", "new", "add", "index", "settle", "compare", "sync", "check", "ingest") or (argv[0] in ("new", "add") and len(argv) < 3):
         print(__doc__)
         return 2
     where = Path(argv[1]).resolve()
@@ -2326,6 +2418,11 @@ def main(argv: list[str]) -> int:
             print(f"{where.name} has no {POINTER}. miki add starts it.")
             return 2
         return settle(where)
+    elif argv[0] == "compare":
+        if git(where, "rev-parse", "--show-toplevel").stdout.strip() != str(where):
+            print(f"{where} is not the top of a git repo. miki compares what a project has committed, from its top.")
+            return 2
+        return compare(where)
     elif argv[0] == "sync":
         sync(where)
     elif argv[0] == "check":
