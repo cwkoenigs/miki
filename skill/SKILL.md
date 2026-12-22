@@ -1,6 +1,6 @@
 ---
 name: miki
-description: "Create, connect, reorganize and keep up a project with miki, the one tool for a repo's docs and the team wiki. Use when the user wants to start a new repo or project, set a project up, connect a repo to the wiki, clean up or reorganize a repo's docs, asks what is next, where things were left off or what is open, wants a handoff, wants a repo checked before a push, or wants the wiki updated. Triggers: miki, check before I push, check the uses list, do my docs agree, contradictions in the docs, new repo, new project, start a project, set up this repo, connect to the wiki, reorganize the docs, tidy this repo, clean up the docs, what's next, where did we leave off, what is open, anything left, hand this off, update the wiki, ingest."
+description: "Create, connect, reorganize and keep up a project with miki, the one tool for a repo's docs and the team wiki. Use when the user wants to start a new repo or project, set a project up, connect a repo to the wiki, clean up or reorganize a repo's docs, asks what is next, where things were left off or what is open, wants a handoff, wants a repo checked before a push, or wants the wiki updated or opened in the browser. Triggers: miki, check before I push, check the uses list, do my docs agree, contradictions in the docs, new repo, new project, start a project, set up this repo, connect to the wiki, reorganize the docs, tidy this repo, clean up the docs, what's next, where did we leave off, what is open, anything left, hand this off, open the wiki, show me the docs, update the wiki, ingest."
 user-invocable: true
 ---
 
@@ -31,6 +31,7 @@ Follow it.
 | The repo checked before a push, or its Uses list checked against the code | Check |
 | A repo's docs checked against each other, for places that disagree | Compare |
 | The wiki brought up to date | Update the wiki |
+| To see or read the wiki, or a project's docs, in the browser | Open |
 
 ## New
 
@@ -165,6 +166,12 @@ It prints each pair of places with the words of both, and changes nothing in the
 
 When it says the run did not finish, no answer is a pass. Read the reason it gives, such as a sign-in, tell
 the user, and run it again after.
+
+## Open
+
+Run `miki open --no-browser` in the background: it serves until it is stopped. Give the user the address it
+prints, and open it for them where you can. A project is at `/raw/<project>/`, on its README. It shows what
+the last `miki sync` copied, with the date: when that is old, say so, and offer to update the wiki.
 
 ## Update the wiki
 

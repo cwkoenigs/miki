@@ -4,6 +4,7 @@
 test:
 	python3 -m unittest discover -s tests -p "test_miki.py" -v
 	python3 -m unittest discover -s tests -p "test_compare.py" -v
+	python3 -m unittest discover -s tests -p "test_view.py" -v
 
 # The saved cases of miki compare, read by Claude: what it has to catch, and what it has to leave alone.
 cases:

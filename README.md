@@ -6,10 +6,11 @@ One wiki for all your projects, curated from the `docs/` folder each project alr
 
 ```text
 miki/
-├── miki              the command: init, install, new, add, index, settle, compare, sync, check, ingest
+├── miki              the command: init, install, new, add, index, settle, compare, sync, check, open, ingest
 ├── skill/SKILL.md    miki's skill: tells an agent which command to run for what it was asked
 ├── judge.py          runs the trained judge that checks a project's Uses list; needs torch, and miki does not
 ├── compare.py        finds where one project's documents disagree with each other; a program of its own, as the judge is
+├── view.py           shows the wiki in the browser, with its look in view.css; a program of its own, with nothing to install
 ├── rules.md          the ingest rules, copied into the wiki as its AGENTS.md
 ├── project.md        the rules a project's agent follows; `miki add` writes them into the project's AGENTS.md
 ├── settle.md         the rules for settling what the check flagged, given to a project's agent by `miki settle`
@@ -30,6 +31,7 @@ miki/
     ├── test_compare.py   fast tests of miki compare, with a stand-in reader
     ├── test_compare_cases.py, compare_cases.json   made-up documents miki compare has to get right, read by Claude only on request
     ├── fake_reader.py    the stand-in reader
+    ├── test_view.py      fast tests of miki open: how a document is shown, and what the server refuses
     ├── fake_judge.py     the stand-in judge
     ├── haiku_agent.sh    Claude Code on Haiku, for the end-to-end run
     ├── area.py           copies the fixtures into a temporary folder as git repos
@@ -53,6 +55,7 @@ my-project/docs/   →   wiki/raw/my-project/   →   wiki/wiki/   →   every p
 - Each thing under `## Uses` needs a decision that chose it: a file in `docs/adr/`, proposed or accepted, that names it. `miki index` prints each one with none, and each one no proposed or accepted decision names. A decision git ignores does not count: it never reaches the wiki. The block asks the project's agent to write the decision in the same change that adds the thing, and each scaffold starts the project with decision 001, the scaffold and what it brings.
 - `miki settle` has the project's own agent settle what the check flagged, in one call. It is given every flag with its lines, every thing on `## Uses` with no decision, and the rules in `settle.md`, and writes each thing under `## Uses` or under `## Not used` with its reason, and each missing decision; what it cannot tell, and each everyday tool, goes on the project's status page. Then the judge reads the project again, so each answer is checked: miki prints how each thing was settled and what is left open. It commits the home page, the status page, the log and the decisions alone, the way `miki add` commits the home page. It commits nothing while the check still finds something, and nothing when the agent changed any other file: the agent works in miki's own checkout, which is thrown away. When nothing is flagged and no decision is missing, it starts no agent.
 - `miki compare` finds where a project's committed documents disagree with each other. A model with no tools lists what each document states, with words copied from it, and plain code looks the words up: a statement whose words are not there is left out. It then compares the statements, and judges each pair three times with the lines around both. A decision that is no longer in force, a proposal and a log are not compared, but two accepted decisions where the later one reverses the earlier are a disagreement until the earlier one is marked superseded. It prints both places and changes nothing in the project. What was read and judged is committed to the wiki, in `compared/<project>.json`, so a document is read again only when it changes. `MIKI_READER` picks the reader: `claude`, `cortex`, or a command that gets the request on stdin and prints the answer.
+- `miki open` shows the wiki in the browser, on this machine only. A project opens on its README, with all its documents beside it, by title; what the wiki says about it, what is open in it and where its documents disagree are links in the same list. The search box looks through every document. It only reads, and reads each page from disk when it is opened, so there is nothing to build or refresh. A document shows as new as the last `miki sync` or `miki ingest`, with the date.
 - Every flag is kept. The wiki's `flags.jsonl` gets one line when the judge first flags a thing in a project, with its score and the lines that showed it, and one line when the thing is settled, with the list that settled it: `uses`, `not used`, `tools`, or `gone` when the code no longer shows it. A flag still open is not written again. The text of a line is kept only from a file the project has committed. `miki ingest` commits the log with the wiki. It is what the judge is trained on next: the flags it raised, and which of them were right.
 - `miki new` makes a new repo and connects it in one command, with no agent. Its files come from a template, a folder in the wiki repo: `templates/<type>/`. A folder or file named `dot-x` becomes `.x`, `__package__` becomes the project's name as Python spells it, and `{{name}}`, `{{package}}`, `{{purpose}}` and `{{purpose_json}}` are filled in. `miki init` puts the kit's five types there, and they are the team's own from then on: `analysis`, `ml-pipeline`, `python-cli`, `python-package` and `streamlit-app`, each with its code layout, a first test, a `pyproject.toml` for uv, a GitLab CI file, and a home page that already says what the scaffold brings, so a new project passes `miki index` at once; none has a dependency a team has to host. A new type of project is a new folder there, and the type `plain` needs no template. miki then starts the git repo, writes the README, the home page with the purpose on it, the log and the status page, and connects the project as `miki add` does.
 - `miki add` leaves a project fully connected in one go, and can be run again. It writes miki's block into `AGENTS.md`; adds the lines `@AGENTS.md` and `@docs/status.md` to the project's `CLAUDE.md`, or makes one, so Claude Code reads the block and the status page; starts `docs/status.md` if the project has none; writes the home page; and asks the project's own agent, once, to say at the top of the home page what the project is and what it uses. A home page that already has `## Uses` is not asked about.
@@ -109,6 +112,7 @@ dev/
 ./miki settle ../my-project               # have its agent settle what the check flagged: one agent call, a minute or two
 ./miki compare ../my-project              # find where its committed documents disagree with each other: several model calls the first time, none when nothing changed
 ./miki ingest ../my-wiki                  # curate what changed, then commit: about 3 minutes for a project's first read
+./miki open ../my-wiki                    # read it all in the browser, each project from its README: no agent. On a machine miki install set up: miki open
 ```
 
 Every command can be run again. When nothing changed, it changes nothing and starts no agent.
