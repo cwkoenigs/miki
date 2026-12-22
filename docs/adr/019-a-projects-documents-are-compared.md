@@ -26,6 +26,8 @@ one changes. The project settles a finding in its own files; there is nothing to
 ## Consequences
 
 A second run on the same documents asks nothing. A run that lost a request says so and is not a pass. One
-comparison misses some pairs, so three are pooled, and the first run of a large project takes minutes.
+comparison misses some pairs, so three are pooled, and three more compare the decisions alone, which are few
+among many statements in a large project. The judge is shown each line where one document names the other, as a
+decision may say what replaced it far from what it decided. The first run of a large project takes minutes.
 The saved cases in `tests/compare_cases.json` hold what it has to catch and what it has to leave alone.
 It is a command of its own for now: `miki index`, `settle` and `ingest` do not run it or wait for it.

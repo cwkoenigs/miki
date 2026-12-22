@@ -11,8 +11,9 @@ and prints one line of JSON last:
     out   {"findings": [...], "notes": [...], "calls": 0, "record": what to hand back as "known" next time}
 
 1. Read     what each document states, each statement with words copied from it. Words that are not there: left out.
-2. Compare  the statements, a few times over, for pairs that cannot both be true.
-3. Judge    each pair a few times, with the lines around both. The majority decides.
+2. Compare  the statements, a few times over, for pairs that cannot both be true. Then the decisions alone, as often:
+            in a large project they are few among many, and a later one that reverses an earlier one was missed.
+3. Judge    each pair a few times, with the lines around both and each line where one names the other. The majority decides.
 
 A document is read once and a pair is judged once, until a document changes. Nothing changed: nothing is asked.
 """
@@ -72,13 +73,15 @@ Statements (JSON):
 JUDGE = """You are checking one project's documents against each other.
 Return only a JSON object like this example, with no prose and no fences:
 {"verdicts":[{"id":1,"disagree":true,"why":"One says 30 days, the other 45 days."}]}
-Each numbered case below has words from two places in the project's documents, and the lines around them.""" + EVIDENCE + """For each case decide whether the two places, read in context, give different answers about the same thing at
+Each numbered case below has words from two places in the project's documents, the lines around them, and
+under names_the_other each line where that document names the other one.""" + EVIDENCE + """For each case decide whether the two places, read in context, give different answers about the same thing at
 the same time, so that a reader could not follow both.
 disagree is false when they are about different things, dates, places or scopes, when the context of either
 one explains the difference, or when either one is a record of a past moment.
 A decision is different. It must itself say when a later decision replaces it. When the later of two
 decisions reverses or changes what the earlier one decided, disagree is true, even though the later one
-explains the change: a reader of the earlier one alone is told something that no longer holds.
+explains the change: a reader of the earlier one alone is told something that no longer holds. When the
+earlier one does say it, anywhere, such as under names_the_other, disagree is false.
 Otherwise disagree is true only when you are confident.
 why: one sentence naming both values, or the reason they do not conflict.
 Give a verdict for every id.
@@ -262,19 +265,24 @@ class Check:
                     self.candidates.setdefault(pair(a, b), {"topic": topic, "why": why, "a": a, "b": b})
 
         groups = batches(facts, LIMIT, lambda s: size_of(shown(s)) + 12)
+        decided = [s for s in facts if self.docs[s["file"]]["role"] == "decision"]
+        alone = batches(decided, LIMIT, lambda s: size_of(shown(s)) + 12) if len({s["file"] for s in decided}) > 1 and len(decided) < len(facts) else []
         if len(facts) > 1:
-            self.each("compare", [group for group in groups for _ in range(ROUNDS)], job, took)
+            self.each("compare", [group for group in [*groups, *alone] for _ in range(ROUNDS)], job, took)
         if len(groups) > 1:
             self.notes.append(f"the statements were compared in {len(groups)} groups by subject, so one thing under two names may be missed")
 
     def judge(self) -> None:
-        def seen(side: dict) -> dict:
-            doc = self.docs[side["file"]]
+        def seen(side: dict, other: dict) -> dict:
+            doc, name = self.docs[side["file"]], Path(other["file"]).name
+            number = re.match(r"\d{3,}(?=-)", name) if self.docs[other["file"]]["role"] == "decision" and doc["role"] == "decision" else None
+            naming = re.compile(rf"{re.escape(name)}" + (rf"|\bADR[- ]?0*{int(number.group())}\b" if number else ""), re.IGNORECASE)
+            names = [line.strip()[:600] for line in doc["text"].split("\n") if side["file"] != other["file"] and naming.search(line)][:8]
             lines = doc["text"].split("\n")[max(0, side["line"] - 1 - CONTEXT) : side["line"] + CONTEXT]
-            return {"document": side["file"], "role": doc["role"], "words": side["quote"], "context": "\n".join(lines)[:6000]}
+            return {"document": side["file"], "role": doc["role"], "words": side["quote"], "context": "\n".join(lines)[:6000], "names_the_other": names}
 
         def case(one: dict) -> dict:
-            return {"topic": one["topic"], "a": seen(one["a"]), "b": seen(one["b"])}
+            return {"topic": one["topic"], "a": seen(one["a"], one["b"]), "b": seen(one["b"], one["a"])}
 
         def job(group: list[dict]) -> list[dict]:
             return rows_of(self.ask(JUDGE, [{"id": n, **case(one)} for n, one in enumerate(group, 1)]), "verdicts")

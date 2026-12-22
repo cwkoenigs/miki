@@ -124,7 +124,7 @@ miki
 │   ├── reader                       the command that answers with no tools
 │   ├── compare.py                   a program of its own; nothing changed, nothing asked
 │   │   ├── read          `agent`    what each new document states, in words that plain code looks up
-│   │   ├── compare       `agent`    the statements in force, three times over
+│   │   ├── compare       `agent`    the statements in force, three times over; the decisions alone, three more
 │   │   └── judge         `agent`    each new pair, three times: the majority decides
 │   ├── print                        each pair of places, word for word
 │   └── put, commit                  compared/<project>.json in the wiki, when it lists the project

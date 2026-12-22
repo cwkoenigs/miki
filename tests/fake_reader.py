@@ -6,6 +6,7 @@ It reads one kind of line, `NAME is VALUE today.`, and finds each two values one
     FAKE_VERDICTS=ynn      the judge's answers in turn: y is a disagreement, n is not, x is no answer
     FAKE_FAIL_STEP=STEP    exit 1 on that step: read, compare or judge
     FAKE_QUIET=1           a comparison finds nothing
+    FAKE_HEED=1            the judge says no when one document names the other
     FAKE_INVENT=1          also state something in words no document has
 """
 
@@ -39,5 +40,5 @@ elif step == "compare":
         answer = {"findings": []}
 else:
     said = os.environ.get("FAKE_VERDICTS", "yyy")[turn % 3]
-    answer = {"verdicts": [{"id": row["id"], "disagree": said == "y", "why": "judged"} for row in rows if said != "x"]}
+    answer = {"verdicts": [{"id": row["id"], "disagree": said == "y" and not (os.environ.get("FAKE_HEED") and (row["a"]["names_the_other"] or row["b"]["names_the_other"])), "why": "judged"} for row in rows if said != "x"]}
 print("Here it is:\n```json\n" + json.dumps(answer) + "\n```")

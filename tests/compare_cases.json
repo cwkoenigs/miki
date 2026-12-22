@@ -34,5 +34,11 @@
     "docs/exports.md": "# Exports\n\nAn exported report may be up to 50 MB in size.\n"}},
   {"name": "an exception the document explains", "disagree": null, "documents": {
     "docs/access.md": "# Access\n\nEvery account signs in with two steps. The one exception is the scanner account, described in scanners.md.\n",
-    "docs/scanners.md": "# Scanners\n\nThe scanner account signs in with one step, the exception access.md allows, as a scanner has no phone.\n"}}
+    "docs/scanners.md": "# Scanners\n\nThe scanner account signs in with one step, the exception access.md allows, as a scanner has no phone.\n"}},
+  {"name": "a decision that says further down what replaced it", "disagree": null, "documents": {
+    "docs/adr/004-one-line.md": "# 4. One line of work\n\n## Status\n\naccepted\n\n## Decision\n\nThe branch `archive/first-try` is kept, and holds only the settings of the first try.\n\n## What was done\n\n1. The wiki was moved, and its owner checked it.\n\n2. The inbox was moved, and its owner checked it.\n\n3. The calendar was moved, and its owner checked it.\n\n4. The board was moved, and its owner checked it.\n\n5. The archive was moved, and its owner checked it.\n\n6. The index was moved, and its owner checked it.\n\n7. The mirror was moved, and its owner checked it.\n\n## Later\n\nThe branch `archive/first-try` was removed the same week: `docs/adr/006-remove-the-first-try.md`.\n",
+    "docs/adr/006-remove-the-first-try.md": "# 6. Remove the first try\n\n## Status\n\naccepted\n\n## Decision\n\nThe branch `archive/first-try` is deleted, with the settings it held.\n"}},
+  {"name": "a later decision changes a count and does not say so", "disagree": ["docs/adr/010-watering-report.md", "docs/adr/037-watering-average.md"], "documents": {
+    "docs/adr/010-watering-report.md": "# 10. The watering report\n\n## Status\n\naccepted\n\n## Decision\n\nThe watering history shows the seven calendar weeks before the chosen date.\n",
+    "docs/adr/037-watering-average.md": "# 37. The watering average\n\n## Status\n\naccepted\n\n## Decision\n\nThe watering history shows the eight calendar weeks before the chosen date, and their average.\n"}}
 ]

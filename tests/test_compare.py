@@ -94,6 +94,16 @@ class Compare(unittest.TestCase):
         self.area.commit(self.alpha, "Mark the first")
         self.assertIn("no disagreement found", self.compare(0))
 
+    def test_the_decisions_are_also_compared_alone_and_the_judge_sees_where_one_names_the_other(self):
+        far = "\n" * 40
+        self.write("docs/adr/008-barn.md", f"# 8. Barn\n\n## Status\n\naccepted\n\nThe barn is green today.\n{far}Painted over: ADR-009.\n")
+        self.write("docs/adr/009-paint.md", "# 9. Paint\n\n## Status\n\naccepted\n\nThe barn is white today.\n")
+        self.area.commit(self.alpha, "Two decisions among other documents")
+        said = self.compare(1, FAKE_HEED="1")
+        self.assertEqual(self.steps().count("compare"), 6)
+        self.assertNotIn("green today\"\n   docs/adr/009-paint.md", said)  # the first says, far below, what replaced it
+        self.assertIn("docs/plan.md", said)
+
     def test_a_log_is_a_record_and_the_list_of_pages_is_a_copy(self):
         (self.alpha / "docs/guide.md").unlink()
         self.write("docs/log.md", "# Log\n\n- The barn is blue today.\n")

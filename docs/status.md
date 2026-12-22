@@ -12,10 +12,10 @@ These results cover sample projects. No connected projects were settled as part 
 
 - The judge on its own found 1 of 3 used things in the first proof; evidence.md now finds them first. Measure the judge alone again after more training.
 - A decision that only names a thing, such as an option it turned down, counts as choosing it: the check reads names, not meaning.
+- One run of `miki compare` can miss a disagreement. On a real project of 128 documents, two runs over the same statements found the same four between decisions; what they found between other documents, mostly old design specs, differed.
 
 ## Next
 
-- Run `make cases`, then `miki compare` on a connected project: with a real model it has not run yet.
 - `miki compare` with Cortex Code is not tested.
 - Decisions that drift between projects are not compared yet, only the documents of one.
 - Wikis connected before ADR 007 fail `miki index` until each project has a decision for each thing on `## Uses`. One `miki settle` in each project writes them.
