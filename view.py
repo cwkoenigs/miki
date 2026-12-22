@@ -432,6 +432,17 @@ class Wiki:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
+    def drift(self) -> tuple[list[dict], bool] | None:
+        """What the projects decided differently, as `miki drift` last left it, and whether that run finished."""
+        path = self.main / "drift.json"
+        try:
+            if path.is_symlink():
+                return None
+            record = json.loads(self.text(path))
+            return [one for one in record["found"] if isinstance(one["sides"], list)], bool(record["done"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
     def search(self, asked: str) -> list[tuple[str, str]]:
         """Each document that has every word, those with the words in their title first, with the line that has most of them."""
         words, found = asked.lower().split(), []
@@ -477,6 +488,9 @@ class View:
         wiki = self.wiki
         out = ["<ul>", f'<li><a href="/"{" aria-current=page" if rel == "wiki/index.md" else ""}>Home</a></li>']
         out += [self.link(one, words, rel) for one, words in (("wiki/status.md", "What is open"), ("wiki/decisions.md", "Decisions")) if wiki.is_file(one)]
+        kept = wiki.drift()
+        if kept:
+            out.append(f'<li><a href="/drift"{" aria-current=page" if rel == "drift" else ""}>Drift ({sum(bool(one["drift"]) for one in kept[0])})</a></li>')
         out.append("</ul><h2>Projects</h2><ul>" + "".join(f'<li><a href="{address(f"raw/{one}/")}">{html.escape(one)}</a></li>' for one in wiki.projects()) + "</ul>")
         topics = [one for one in wiki.files("wiki") if one.count("/") == 1 and one.endswith(".md") and one not in ("wiki/index.md", "wiki/status.md", "wiki/decisions.md")]
         out.append("<h2>Topics</h2><ul>" + "".join(self.link(one, wiki.title(one), rel) for one in topics) + "</ul>" if topics else "")
@@ -574,6 +588,37 @@ class View:
                 out.append(f"<blockquote><p>{html.escape(str(side['quote']))}</p><p class=\"where\">{where}</p></blockquote>")
         return self.whole(f"compared/{name}", f"{name}: disagreements", "".join(out), name)
 
+    def drift(self) -> str | None:
+        kept = self.wiki.drift()
+        if kept is None:
+            return None
+        found, done = kept
+        out = ["<h1>Where the projects differ</h1>"]
+        if not done:
+            out.append("<p><strong>The last run did not finish,</strong> so there may be more. Run <code>miki drift</code> again.</p>")
+        parts = (
+            ("Drift", "A project decided differently from the team, or from most projects where the team has not decided. Settle it in that project: "
+                      "change its decision, or give the reason in one.", [one for one in found if one["drift"]]),
+            ("Decided differently", "No team decision, and no answer most projects share. A decision in the team project settles it for all.",
+             [one for one in found if not one["drift"] and one["answers"] > 1 and not one["excused"]]),
+            ("Exceptions", "A project departs from the team's decision and has recorded why.", [one for one in found if not one["drift"] and one["excused"]]),
+            ("Decided alike", "", [one for one in found if one["answers"] == 1]),
+        )
+        for heading, about, some in parts:
+            if some:
+                out.append(f"<h2>{heading} ({len(some)})</h2>" + (f"<p>{about}</p>" if about else ""))
+            for one in some:
+                against = {"standard": "the team's decision", "most": "most projects"}.get(one["by"], "")
+                out.append(f"<h3>{html.escape(str(one['topic']))}</h3>" + (f"<p><strong>{html.escape(', '.join(map(str, one['drift'])))}</strong> against {against}.</p>" if one["drift"] else ""))
+                for side in one["sides"]:
+                    rel = f"raw/{side['project']}/{side['file']}"
+                    where = f"{html.escape(str(side['project']))}, {html.escape(str(side['file']))}, line {int(side['line'])}"
+                    where = f'<a href="{address(rel)}">{where}</a>' if self.wiki.is_file(rel) else where
+                    out.append(f"<blockquote><p>{html.escape(str(side['decision']))}</p><p class=\"where\">{where}</p></blockquote>")
+        if not found:
+            out.append("<p>No question was answered by more than one project.</p>")
+        return self.whole("drift", "Where the projects differ", "".join(out))
+
     def results(self, asked: str) -> str:
         found = self.wiki.search(asked)
         count = f"{len(found)} document{'s' if len(found) != 1 else ''}" + (f", the first {MOST} shown" if len(found) > MOST else "")
@@ -617,6 +662,9 @@ def serve(wiki: Wiki, port: int) -> ThreadingHTTPServer:
                 return self.show(view.document("wiki/index.md", at_home=True)) if wiki.is_file("wiki/index.md") else self.show(
                     view.whole("wiki/index.md", wiki.main.name, "<h1>Projects</h1><p>The wiki has no pages of its own yet: <code>miki ingest</code> writes them. "
                                                                 "Each project's documents are in the list.</p>"))  # fmt: skip
+            if bare == "drift":
+                said = view.drift()
+                return self.show(said) if said else self.show(view.missing(), 404)
             if bare.startswith("compared/"):
                 name = bare.removeprefix("compared/")
                 said = view.disagreements(name) if name in wiki.projects() else None

@@ -7,6 +7,8 @@ proposed
 <!-- The first word under Status is what miki reads: proposed, accepted, superseded or rejected. -->
 <!-- When this replaces a decision, keep one line like the next, and set the old one to superseded if it is yours. -->
 Supersedes: ADR-NNN
+<!-- When this departs from a decision of the team's, keep the next line, and give the reason under Context. -->
+Exception to: team/ADR-NNN
 <!-- In the team project only: what no project may use. miki flags a project whose docs/wiki.md still lists it. -->
 Not: name, name
 

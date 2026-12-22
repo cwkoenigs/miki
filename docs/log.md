@@ -1,5 +1,6 @@
 # Log
 
+- 2026-12-22 — `miki drift` finds where the projects decided the same question differently, and which of them drift from the team's decision or from most (ADR 021).
 - 2026-12-22 — `miki ingest` counts the files that state more than the wiki does, and no longer lists what each states; `findings.jsonl` names the files.
 - 2026-12-22 — `miki compare` takes a design handoff, a folder named `design_handoff…`, as a record of its time, like a log (ADR 019).
 - 2026-12-22 — The list beside a project calls each folder what the project calls it: `adr`, not "Decisions".
